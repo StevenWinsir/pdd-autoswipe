@@ -14,6 +14,8 @@ enum class AutoPauseReason(val label: String) {
     SCREEN_OFF("屏幕已熄灭"),
     GESTURE_CANCELLED("手势被取消"),
     LANDSCAPE("横屏"),
+    /** 调度器无法执行手势（无服务实例/取不到可用区域/生成失败/系统拒绝）：不确定就暂停。 */
+    GESTURE_UNAVAILABLE("无法执行手势"),
 }
 
 /**

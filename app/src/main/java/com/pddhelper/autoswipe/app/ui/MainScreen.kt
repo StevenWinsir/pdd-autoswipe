@@ -19,6 +19,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.pddhelper.autoswipe.engine.scheduler.SchedulerStats
 import com.pddhelper.autoswipe.state.RunState
 import com.pddhelper.autoswipe.state.displayText
 
@@ -38,6 +40,16 @@ private val Red = Color(0xFFD32F2F)
 fun MainScreen(
     permissions: PermissionSnapshot,
     runState: RunState,
+    stats: SchedulerStats,
+    quickTest: Boolean,
+    fixedSeed: Boolean,
+    runMessage: String?,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onQuickTest: (Boolean) -> Unit,
+    onFixedSeed: (Boolean) -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenOverlay: () -> Unit,
     onOpenNotification: () -> Unit,
@@ -56,6 +68,8 @@ fun MainScreen(
         Text("拼多多上滑助手", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
         StatusCard(runState, permissions)
+
+        RunControlCard(runState, stats, quickTest, fixedSeed, runMessage, onStart, onStop, onPause, onResume, onQuickTest, onFixedSeed)
 
         Text("权限检查清单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         PermissionItem(
@@ -89,6 +103,54 @@ fun MainScreen(
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             RestrictedSettingsGuide(onOpenAppDetails)
+        }
+    }
+}
+
+/** 第 3 轮临时运行控制（悬浮窗第 5 轮再做）：开始/暂停/停止 + 统计文字。 */
+@Composable
+private fun RunControlCard(
+    runState: RunState,
+    stats: SchedulerStats,
+    quickTest: Boolean,
+    fixedSeed: Boolean,
+    runMessage: String?,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onQuickTest: (Boolean) -> Unit,
+    onFixedSeed: (Boolean) -> Unit,
+) {
+    val canStart = runState == RunState.Idle || runState == RunState.Stopped
+    val active = runState == RunState.Running || runState is RunState.AutoPaused ||
+        runState == RunState.ManualPaused || runState == RunState.Resting
+    Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("运行控制（临时）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("点“开始”后有 5 秒时间切换到拼多多视频页；第 4 轮前尚无前台检测，请自行确认页面。", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onStart, enabled = canStart) { Text("开始") }
+                if (runState == RunState.ManualPaused) Button(onClick = onResume) { Text("继续") }
+                else OutlinedButton(onClick = onPause, enabled = active) { Text("暂停") }
+                OutlinedButton(onClick = onStop, enabled = active) { Text("停止") }
+            }
+            Text(runState.displayText(), fontWeight = FontWeight.SemiBold)
+            if (runMessage != null) Text(runMessage, color = Red, style = MaterialTheme.typography.bodySmall)
+            Text(
+                "上滑 ${stats.swipes} 次 · 回看 ${stats.revisits} · 长停留 ${stats.longDwells} · 补滑 ${stats.shortSwipes}\n" +
+                    "会话 ${stats.sessions} 个 · 休息 ${stats.rests} 次 · 最近停留 ${"%.1f".format(stats.lastDwellMs / 1000.0)} s",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(quickTest, onQuickTest, enabled = canStart)
+                Text("  测试模式：会话 2 分钟、休息 1 分钟", style = MaterialTheme.typography.bodySmall)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(fixedSeed, onFixedSeed, enabled = canStart)
+                Text("  调试：固定随机种子", style = MaterialTheme.typography.bodySmall)
+            }
+            if (runState == RunState.Stopped) Text("已停止；再次点“开始”会重新开始。", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

@@ -90,3 +90,59 @@
 - 取消回调已经发 `AutoPause(GESTURE_CANCELLED)`；第 3 轮要决定其恢复时机（交接书 2.4：8～15 s 后恢复，属第 4 轮守卫）。
 - `RandomSource` 对数正态已内置参数缓存，停留抽样可直接用 `truncatedLogNormal(min, mean, max)`。
 - 短滑补滑（第 3 轮）需要一个"较小 minDistance / 终点 Y"的参数副本，现有 `GestureParams` 可直接复用。
+
+## 第 3 轮：调度器与随机节奏（2026-11-22）
+
+### 完成内容
+- **调度器**（`engine/scheduler/Scheduler`）：协程循环 "停留 → 滑动 → 停留"，受状态机控制——仅"运行中"动作，暂停挂起（暂停期间不计时、恢复后接着睡剩余部分），停止/空闲/异常时退出；状态变更全部经 `dispatch(RunEvent)`（`RestStarted/RestFinished/LimitReached/AutoPause`）。完全不依赖 Android，通过 `MonotonicClock`、`SwipeActuator` 注入，可用虚拟时间测试。
+- **停留抽样**（`DwellSampler`）：截断对数正态（复用第 2 轮 `RandomSource`）；最近 3 个差值都 < 0.5 s（即连续 4 个停留彼此过近）时，下一次强制重抽到与上次相差 ≥ 0.5 s（重抽上限 100 次，范围窄于 0.5 s 时接受）。
+- **三种偶发行为**：回看（下滑 → 1.5～4 s 停留 → 上滑）、长停留（停留 30～90 s）、短滑补滑（短于翻页阈值的滑动被弹回 → 0.5～1.5 s → 正常上滑）。**单次抽样 + 累计阈值**，固定顺序 回看→长停留→短滑，因此同一轮至多一种，且各自频率恰等于设定概率（顺序判断会让后者略偏低）。回看/补滑的短等待不会被会话/总上限打断，避免停在"半个动作"里。
+- **计时**：剩余时间一律用单调时钟（Android 用 `SystemClock.elapsedRealtime`）重算，delay 只负责睡。会话时长只计"运行中"，总运行上限计"运行 + 休息"，暂停时间两者都不计（暂停时把截止时间顺延）。会话/休息时长每次重新随机；会话到点必进入休息，休息结束开新会话，总上限到点发 `LimitReached` → 已停止。
+- **调试模式固定种子**：`SchedulerParams.debugSeed`；主界面有开关。
+- **参数与校验**（`SchedulerParams`/`SchedulerParamsValidator`）：交接书 1.5 的停留/概率/会话/休息/总上限，校验"最短≤平均≤最长""概率总和 ≤ 20%"等；另含短滑距离（默认 8～13% 屏高，上限 19%）。
+- **滑动方案**（`SwipePlanner`）：NEXT 复用第 2 轮生成器；BACK = 生成上滑后 `SwipePlan.reversed()`；SHORT = 收窄起点 Y、限定终点 Y 的参数副本（横向偏移缩到 30%）。横屏、参数非法、生成失败均返回 null。
+- **真实执行器/控制器**：`AccessibilitySwipeActuator`（取服务实例 → `ScreenAreaResolver` → 方案 → `GestureDispatcher`，任一环失败返回 null）；`SchedulerController`（进程级单例，生命周期独立于 Activity）。
+- **主界面临时控制**：开始/暂停/继续/停止按钮、状态文字、统计行（上滑/回看/长停留/补滑/会话/休息/最近停留）、"测试模式（会话 2 分钟、休息 1 分钟）"与"固定种子"开关。每次动作写 logcat（tag `PddScheduler`：停留毫秒数、行为、手势结果），用于对照停留分布。
+
+### 改动的前几轮文件（及原因）
+- `state/RunState.kt`：`AutoPauseReason` 新增 `GESTURE_UNAVAILABLE`。调度器遇到"没法发手势"（无服务/取不到区域/生成失败/BUSY/REJECTED）要暂停，原有原因都不贴切。状态机本身未改，12+3 项原测试仍通过。
+- `engine/gesture/SwipePlan.kt`：新增 `reversed()`（回看下滑用）。
+- `MainScreen/MainActivity/MainViewModel`：加临时运行控制。
+- 删除 `engine/scheduler/ModulePlaceholder.kt`。
+
+### 主要新增文件
+`engine/scheduler/{Scheduler,SchedulerParams,DwellSampler,SwipePlanner}.kt`、`service/accessibility/AccessibilitySwipeActuator.kt`、`service/foreground/SchedulerController.kt`；测试 `scheduler/SchedulerTest`（12 项，虚拟时间）、`scheduler/SchedulerPartsTest`（14 项）。
+
+### 验收结果
+单元测试合计 62/62 通过（本轮新增 26）；`assembleDebug`、`assembleRelease`（R8）通过。
+测试环境：**本轮没有可用的真机或模拟器**（`adb devices` 为空），所有真机项均未验证。
+
+| 项 | 结果 |
+|---|---|
+| 单测：固定种子 1000 轮，偶发行为频率误差 ≤ ±1.5 个百分点，同一轮不出现两种 | 通过（seed=42；另有 20 万次抽样，误差 ≤ 0.15 点；检查动作序列中 BACK/SHORT 后必紧跟 NEXT） |
+| 单测：会话到时必休息、休息后恢复、总上限到时已停止 | 通过（虚拟时间：2 分钟会话/1 分钟休息/10 分钟上限，转移时刻精确；随机时长始终落在设定范围；休息期间零手势） |
+| 单测：暂停不计入总上限；停止后不再发手势；异常/空闲时退出；取消/不可用手势 → 自动暂停 | 通过 |
+| 真机拼多多视频页连续 15 分钟，每次都成功切换，停留分布与设置相符 | 需真机验证（看 logcat `PddScheduler` 的 dwell 值；"最近停留"也显示在主界面） |
+| 实际观察到至少一次回看、一次补滑，补滑后视频正常切换 | 需真机验证（可开"固定种子"复现；或临时调大概率） |
+| 会话时长临时设为 2 分钟，能看到自动休息并按时恢复 | 需真机验证（主界面"测试模式"开关：会话 2 分钟、休息 1 分钟；逻辑已被虚拟时间单测覆盖） |
+| 点击停止后 1 秒内不再有任何手势发出 | 逻辑通过（停止事件即刻唤醒，发手势前再确认"运行中"，协程取消；单测断言停止时刻之后无调用）；在途手势最多再走完当前一段（<1 s），需真机复核 |
+
+### 设计选择 / 需要说明的点
+1. **偶发行为用单次抽样 + 累计阈值**，而非三次独立伯努利，理由见上（频率更准，仍保持固定判断顺序、互斥）。
+2. **会话/总上限的口径**：会话只计运行中；总上限计运行+休息；暂停都不计。交接书未明确，如需"总上限按墙上时间"请告知。
+3. **休息中手动暂停再继续**：状态机规定继续回"运行中"，因此休息被提前结束并开新会话。
+4. **手势被取消/不可用后无人自动恢复**：取消的自动恢复（8～15 s）属第 4 轮守卫；当前只能手动暂停→继续，或停止再开始。"不确定就暂停"优先。
+5. **开始后 5 秒延迟**（`SchedulerController.START_DELAY_MS`）：给用户切到拼多多的时间；第 4 轮前台检测上线后应删除。当前**没有前台检测，开始后会在任何前台应用里滑**。
+6. 短滑距离 8～13% 屏高是按交接书"阈值约 15%～20%"留余量的估计值；快速短滑可能因速度仍触发翻页，须真机标定并调整 `shortSwipeDistance`（滑动时长也可能需要拉长）。
+7. 调度参数目前只在内存（默认值 + 两个调试开关），持久化与设置页属第 5 轮。
+
+### 已知问题
+- 前台应用/页面未检测（第 4 轮）；GESTURE_CANCELLED 暂停无自动恢复（见上）。
+- 调试日志目前仅写 logcat，导出文件/7 天保留属第 5/6 轮。
+- 前几轮遗留问题（测试页返回栏不可见等）未处理。
+- 后台保活未做：目前靠无障碍服务进程存活；息屏/被杀行为第 6 轮处理。
+
+### 给下一轮的提醒
+- 第 4 轮守卫：直接发 `AutoPause(reason)` / `AutoResume`；调度器已能处理暂停与恢复（暂停期间计时冻结）。接入后删掉 `START_DELAY_MS`，并给 `GESTURE_CANCELLED` 加 8～15 s 自动恢复。
+- `SwipePlanner` 已留 `ExclusionZoneProvider` 参数，第 5 轮悬浮窗接入时在 `SchedulerController.start` 里传入即可。
+- 真机首测顺序建议：测试页"5 秒后在前台执行"→ 主界面"开始"跑 15 分钟（看 logcat tag `PddScheduler`）→ 标定短滑阈值 → 测试模式验证休息。
