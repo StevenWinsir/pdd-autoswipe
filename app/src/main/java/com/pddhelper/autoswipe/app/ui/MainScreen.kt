@@ -43,6 +43,7 @@ fun MainScreen(
     onOpenNotification: () -> Unit,
     onOpenBattery: () -> Unit,
     onOpenAppDetails: () -> Unit,
+    onOpenGestureTest: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -83,6 +84,8 @@ fun MainScreen(
             granted = permissions.batteryIgnored,
             onClick = onOpenBattery,
         )
+
+        OutlinedButton(onClick = onOpenGestureTest, modifier = Modifier.fillMaxWidth()) { Text("手势测试页（第 2 轮）") }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             RestrictedSettingsGuide(onOpenAppDetails)

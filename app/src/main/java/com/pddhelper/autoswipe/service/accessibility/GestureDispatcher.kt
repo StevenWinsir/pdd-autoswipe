@@ -1,0 +1,86 @@
+package com.pddhelper.autoswipe.service.accessibility
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import com.pddhelper.autoswipe.engine.gesture.GestureResult
+import com.pddhelper.autoswipe.engine.gesture.GestureStats
+import com.pddhelper.autoswipe.engine.gesture.StrokeSegment
+import com.pddhelper.autoswipe.engine.gesture.SwipePlan
+import com.pddhelper.autoswipe.state.AutoPauseReason
+import com.pddhelper.autoswipe.state.RunEvent
+import com.pddhelper.autoswipe.state.RunStateHub
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+
+/**
+ * 手势分发（2.1）：
+ * - 任何时刻只允许一个手势在执行；上一个回调返回前再次调用直接返回 [GestureResult.BUSY]。
+ * - 一次滑动由 3～5 段"续接描边"组成。系统要求续接描边放在后续的手势里，
+ *   所以这里在上一段 onCompleted 回调里再分发下一段（finger 不抬起）。
+ * - 分发一旦开始就不可被协程取消（NonCancellable），避免描边停在"手指按下"状态。
+ * - 被取消：计入统计，并向状态机发 AutoPause(GESTURE_CANCELLED)（仅在"运行中"时被状态机接受）。
+ */
+class GestureDispatcher(private val service: AccessibilityService) {
+    private val busy = AtomicBoolean(false)
+
+    val isBusy: Boolean get() = busy.get()
+
+    suspend fun dispatch(plan: SwipePlan): GestureResult {
+        if (!busy.compareAndSet(false, true)) {
+            return GestureResult.BUSY.also(GestureStats::record)
+        }
+        val result = try {
+            withContext(NonCancellable) { runChain(plan) }
+        } finally {
+            busy.set(false)
+        }
+        GestureStats.record(result)
+        if (result == GestureResult.CANCELLED) {
+            RunStateHub.dispatch(RunEvent.AutoPause(AutoPauseReason.GESTURE_CANCELLED))
+        }
+        return result
+    }
+
+    private suspend fun runChain(plan: SwipePlan): GestureResult {
+        var previous: GestureDescription.StrokeDescription? = null
+        val last = plan.segments.lastIndex
+        for ((i, seg) in plan.segments.withIndex()) {
+            val path = seg.toPath()
+            val willContinue = i != last
+            val stroke = previous?.continueStroke(path, 0, seg.durationMs.toLong(), willContinue)
+                ?: GestureDescription.StrokeDescription(path, 0, seg.durationMs.toLong(), willContinue)
+            previous = stroke
+            val r = dispatchOne(GestureDescription.Builder().addStroke(stroke).build())
+            if (r != GestureResult.COMPLETED) return r
+        }
+        return GestureResult.COMPLETED
+    }
+
+    private suspend fun dispatchOne(desc: GestureDescription): GestureResult =
+        suspendCancellableCoroutine { cont ->
+            val callback = object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (cont.isActive) cont.resume(GestureResult.COMPLETED)
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (cont.isActive) cont.resume(GestureResult.CANCELLED)
+                }
+            }
+            val accepted = try {
+                service.dispatchGesture(desc, callback, null)
+            } catch (_: RuntimeException) {
+                false
+            }
+            if (!accepted && cont.isActive) cont.resume(GestureResult.REJECTED)
+        }
+
+    private fun StrokeSegment.toPath(): Path = Path().apply {
+        moveTo(points.first().x, points.first().y)
+        for (p in points.drop(1)) lineTo(p.x, p.y)
+    }
+}
