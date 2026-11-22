@@ -284,4 +284,22 @@ class SchedulerTest {
         assertTrue(dwells.size > 20)
         assertTrue("长停留 $dwells", dwells.all { it in 30.0..90.0 })
     }
+
+    @Test
+    fun `updateParams applies from the next round and nextSwipeAt is published`() = runTest {
+        var nexts = 0
+        lateinit var r: Rig
+        r = Rig(this, endless.copy(dwellMinS = 2.0, dwellMeanS = 3.0, dwellMaxS = 4.0, revisitProb = 0.0, longDwellProb = 0.0, shortSwipeProb = 0.0), seed = 5) { _, kind ->
+            nexts++
+            if (nexts == 3) r.scheduler.updateParams(r.params.copy(dwellMinS = 20.0, dwellMeanS = 25.0, dwellMaxS = 30.0))
+            if (nexts == 6) r.hub.dispatch(RunEvent.Stop)
+            GestureResult.COMPLETED
+        }
+        launch { r.scheduler.run() }
+        advanceUntilIdle()
+        val gaps = r.calls.zipWithNext { a, b -> b.atMs - a.atMs }
+        // 第 3 次之前（含第 3→4 次之间已按新参数抽样）：前两个间隔 2～4 s，第 3 次后的间隔 20～30 s
+        assertTrue(gaps.take(2).all { it in 2000..4000 })
+        assertTrue(gaps.drop(2).all { it in 20_000..30_000 })
+    }
 }

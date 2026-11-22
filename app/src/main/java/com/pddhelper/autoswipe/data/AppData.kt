@@ -1,0 +1,109 @@
+package com.pddhelper.autoswipe.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.util.UUID
+
+private val Context.dataStore by preferencesDataStore(name = "autoswipe")
+
+/**
+ * 进程级数据中心（手动单例）：方案集合 + 应用设置，内存里是 StateFlow（界面、悬浮窗、通知共同订阅），
+ * 每次变更异步落盘到 DataStore。由 Application 在进程启动时 [init]（无障碍服务拉起进程时也会走到）。
+ *
+ * 启动时同步读一次磁盘（小文件）以保证 StateFlow 初值就是真实数据，避免默认值覆盖已保存的配置。
+ */
+object AppData {
+    private val K_PROFILES = stringPreferencesKey("profiles")
+    private val K_DEFAULT = stringPreferencesKey("default_profile")
+    private val K_OVERLAY_ON = booleanPreferencesKey("overlay_enabled")
+    private val K_HIDE_RUN = booleanPreferencesKey("hide_overlay_running")
+    private val K_SIDE = stringPreferencesKey("overlay_side")
+    private val K_Y = floatPreferencesKey("overlay_y")
+    private val K_STOP = stringPreferencesKey("stop_schedule")
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var appContext: Context? = null
+
+    private val _profiles = MutableStateFlow(ProfilesState())
+    val profiles: StateFlow<ProfilesState> = _profiles.asStateFlow()
+
+    private val _settings = MutableStateFlow(AppSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    /** 当前使用的方案 id（运行中切换后下一次滑动生效）。进程内状态，启动时 = 默认方案。 */
+    private val _activeId = MutableStateFlow(ProfileTemplates.DEFAULT_ID)
+    val activeId: StateFlow<String> = _activeId.asStateFlow()
+
+    val activeProfile: ParamProfile get() = _profiles.value.find(_activeId.value) ?: _profiles.value.default
+
+    @Synchronized
+    fun init(context: Context) {
+        if (appContext != null) return
+        appContext = context.applicationContext
+        val prefs = runBlocking { context.applicationContext.dataStore.data.first() }
+        val st = ProfilesState(
+            custom = ProfileCodec.decode(prefs[K_PROFILES]),
+            defaultId = prefs[K_DEFAULT] ?: ProfileTemplates.DEFAULT_ID,
+        )
+        _profiles.value = st
+        _activeId.value = st.default.id
+        _settings.value = AppSettings(
+            overlayEnabled = prefs[K_OVERLAY_ON] ?: true,
+            hideOverlayWhenRunning = prefs[K_HIDE_RUN] ?: false,
+            overlaySide = runCatching { OverlaySide.valueOf(prefs[K_SIDE] ?: "") }.getOrDefault(OverlaySide.RIGHT),
+            overlayYFraction = (prefs[K_Y] ?: 0.3f).coerceIn(0f, 1f),
+            stopSchedule = StopSchedule.decode(prefs[K_STOP]),
+        )
+    }
+
+    fun newId(): String = "u_" + UUID.randomUUID().toString().take(8)
+
+    /** 选择当前使用的方案（运行中也可调用，下一次滑动起生效）。 */
+    fun selectActive(id: String): Boolean {
+        if (_profiles.value.find(id) == null) return false
+        _activeId.value = id
+        return true
+    }
+
+    /** 应用一次方案操作；成功则持久化并返回新状态，失败返回原因。 */
+    @Synchronized
+    fun applyOp(op: (ProfilesState) -> ProfileOpResult): ProfileOpResult {
+        val r = op(_profiles.value)
+        if (r is ProfileOpResult.Ok) {
+            _profiles.value = r.state
+            if (_profiles.value.find(_activeId.value) == null) _activeId.value = r.state.default.id
+            persist { it[K_PROFILES] = ProfileCodec.encode(r.state.custom); it[K_DEFAULT] = r.state.defaultId }
+        }
+        return r
+    }
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val s = transform(_settings.value)
+        _settings.value = s
+        persist {
+            it[K_OVERLAY_ON] = s.overlayEnabled
+            it[K_HIDE_RUN] = s.hideOverlayWhenRunning
+            it[K_SIDE] = s.overlaySide.name
+            it[K_Y] = s.overlayYFraction
+            it[K_STOP] = StopSchedule.encode(s.stopSchedule)
+        }
+    }
+
+    private fun persist(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        val ctx = appContext ?: return
+        scope.launch { ctx.dataStore.edit { block(it) } }
+    }
+}

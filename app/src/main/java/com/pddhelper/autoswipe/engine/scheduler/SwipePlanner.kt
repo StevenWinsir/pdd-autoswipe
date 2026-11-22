@@ -22,10 +22,22 @@ enum class SwipeKind {
 /** 把"滑动种类"翻译成具体的 [SwipePlan]（纯逻辑）。无法生成时返回 null，调用方应暂停。 */
 class SwipePlanner(
     private val generator: GestureGenerator,
-    private val gestureParams: GestureParams,
-    private val shortDistance: DoubleRange,
+    gestureParams: GestureParams,
+    shortDistance: DoubleRange,
     private val zones: ExclusionZoneProvider = ExclusionZoneProvider.NONE,
 ) {
+    @Volatile
+    private var gestureParams: GestureParams = gestureParams
+
+    @Volatile
+    private var shortDistance: DoubleRange = shortDistance
+
+    /** 运行中切换方案：下一次 [plan] 起按新参数。 */
+    fun update(gestureParams: GestureParams, shortDistance: DoubleRange) {
+        this.gestureParams = gestureParams
+        this.shortDistance = shortDistance
+    }
+
     fun plan(kind: SwipeKind, area: ScreenArea): SwipePlan? {
         if (area.isLandscape) return null
         val params = when (kind) {

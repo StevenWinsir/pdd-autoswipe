@@ -9,6 +9,7 @@ import com.pddhelper.autoswipe.engine.gesture.GestureResult
 import com.pddhelper.autoswipe.engine.gesture.ParamError
 import com.pddhelper.autoswipe.engine.gesture.ScreenArea
 import com.pddhelper.autoswipe.engine.random.RandomSource
+import com.pddhelper.autoswipe.overlay.OverlayZones
 import com.pddhelper.autoswipe.service.accessibility.ScreenAreaResolver
 import com.pddhelper.autoswipe.service.accessibility.SwipeAccessibilityService
 import kotlinx.coroutines.Job
@@ -86,7 +87,7 @@ class GestureTestViewModel : ViewModel() {
     private suspend fun executeOne(area: ScreenArea?): GestureResult? {
         val svc = SwipeAccessibilityService.instance ?: run { setMessage("无障碍服务未连接"); return null }
         if (area == null) return null
-        val plan = generator.generate(_ui.value.params, area) ?: return null
+        val plan = generator.generate(_ui.value.params, area, OverlayZones.zones()) ?: return null
         return svc.gestureDispatcher.dispatch(plan)
     }
 

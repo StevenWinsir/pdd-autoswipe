@@ -1,0 +1,76 @@
+package com.pddhelper.autoswipe.data
+
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+/** 定时停止（R-14）：运行 X 分钟，或到某个时间点。与方案里的"总运行上限"相互独立，先到者生效。 */
+sealed interface StopSchedule {
+    data object Off : StopSchedule
+    data class AfterMinutes(val minutes: Int) : StopSchedule
+    /** 当天该时刻；若已过则指次日同一时刻。 */
+    data class AtTime(val hour: Int, val minute: Int) : StopSchedule
+
+    companion object {
+        const val MAX_MINUTES = 24 * 60
+
+        fun validate(s: StopSchedule): String? = when (s) {
+            Off -> null
+            is AfterMinutes -> if (s.minutes !in 1..MAX_MINUTES) "定时分钟数需在 1～$MAX_MINUTES 之间" else null
+            is AtTime -> if (s.hour !in 0..23 || s.minute !in 0..59) "停止时间不合法" else null
+        }
+
+        /** 从开始时刻起多少毫秒后停止；Off 或非法返回 null。纯函数，便于测试。 */
+        fun delayMs(s: StopSchedule, now: LocalDateTime): Long? {
+            if (validate(s) != null) return null
+            return when (s) {
+                Off -> null
+                is AfterMinutes -> s.minutes * 60_000L
+                is AtTime -> {
+                    var target = now.toLocalDate().atTime(LocalTime.of(s.hour, s.minute))
+                    if (!target.isAfter(now)) target = target.plusDays(1)
+                    Duration.between(now, target).toMillis()
+                }
+            }
+        }
+
+        fun describe(s: StopSchedule): String = when (s) {
+            Off -> "不定时"
+            is AfterMinutes -> "运行 ${s.minutes} 分钟后停止"
+            is AtTime -> "到 %02d:%02d 停止".format(s.hour, s.minute)
+        }
+
+        fun encode(s: StopSchedule): String = when (s) {
+            Off -> "off"
+            is AfterMinutes -> "after:${s.minutes}"
+            is AtTime -> "at:${s.hour}:${s.minute}"
+        }
+
+        fun decode(text: String?): StopSchedule {
+            val p = text?.split(":") ?: return Off
+            val r = when (p.firstOrNull()) {
+                "after" -> p.getOrNull(1)?.toIntOrNull()?.let { AfterMinutes(it) }
+                "at" -> {
+                    val h = p.getOrNull(1)?.toIntOrNull()
+                    val m = p.getOrNull(2)?.toIntOrNull()
+                    if (h != null && m != null) AtTime(h, m) else null
+                }
+                else -> null
+            }
+            return if (r != null && validate(r) == null) r else Off
+        }
+    }
+}
+
+/** 应用级设置（不属于某个方案）。 */
+data class AppSettings(
+    val overlayEnabled: Boolean = true,
+    /** 运行时隐藏悬浮球，只保留通知栏控制（2.5）。 */
+    val hideOverlayWhenRunning: Boolean = false,
+    val overlaySide: OverlaySide = OverlaySide.RIGHT,
+    /** 悬浮球顶边位置，占屏高比例；默认靠上（边缘中上部，2.5）。 */
+    val overlayYFraction: Float = 0.3f,
+    val stopSchedule: StopSchedule = StopSchedule.Off,
+)
+
+enum class OverlaySide { LEFT, RIGHT }

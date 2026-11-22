@@ -54,7 +54,7 @@ fun interface SchedulerLog {
  * - 手势无法执行（null / 忙 / 被拒）一律自动暂停（"不确定就暂停"）。
  */
 class Scheduler(
-    private val params: SchedulerParams,
+    params: SchedulerParams,
     private val random: RandomSource,
     private val clock: MonotonicClock,
     private val actuator: SwipeActuator,
@@ -62,10 +62,26 @@ class Scheduler(
     private val dispatch: (RunEvent) -> Boolean,
     private val log: SchedulerLog = SchedulerLog.NONE,
 ) {
+    @Volatile
+    private var params: SchedulerParams = params
+
     private val _stats = MutableStateFlow(SchedulerStats())
     val stats: StateFlow<SchedulerStats> = _stats.asStateFlow()
 
     private val sampler = DwellSampler(params, random)
+
+    /** 下一次滑动的预计时刻（单调时钟毫秒）；暂停/休息/空档时为 null。供悬浮窗倒计时（2.5）。 */
+    private val _nextSwipeAtMs = MutableStateFlow<Long?>(null)
+    val nextSwipeAtMs: StateFlow<Long?> = _nextSwipeAtMs.asStateFlow()
+
+    /**
+     * 运行中切换方案：下一轮停留/偶发行为抽样起按新参数；已在进行的这一轮不受影响。
+     * 会话/休息/总上限的截止时间已按旧参数定下，不重算。
+     */
+    fun updateParams(p: SchedulerParams) {
+        params = p
+        sampler.p = p
+    }
     private var sessionDeadline = 0L
     private var totalDeadline = 0L
 
@@ -226,8 +242,10 @@ class Scheduler(
                 if (now >= sessionDeadline) return Wait.SESSION_END
                 slice = minOf(slice, totalDeadline - now, sessionDeadline - now)
             }
+            if (interruptible) _nextSwipeAtMs.value = now + remaining
             withTimeoutOrNull(slice) { state.first { it != RunState.Running } }
             remaining -= clock.nowMs() - now
+            if (interruptible) _nextSwipeAtMs.value = null
         }
         if (interruptible) {
             val now = clock.nowMs()

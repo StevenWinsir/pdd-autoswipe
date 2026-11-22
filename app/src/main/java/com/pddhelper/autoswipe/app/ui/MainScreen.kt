@@ -28,6 +28,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.pddhelper.autoswipe.data.AppSettings
+import com.pddhelper.autoswipe.data.ProfilesState
+import com.pddhelper.autoswipe.data.StopSchedule
 import com.pddhelper.autoswipe.engine.scheduler.SchedulerStats
 import com.pddhelper.autoswipe.state.RunState
 import com.pddhelper.autoswipe.state.displayText
@@ -44,6 +47,14 @@ fun MainScreen(
     quickTest: Boolean,
     fixedSeed: Boolean,
     runMessage: String?,
+    profiles: ProfilesState,
+    activeId: String,
+    settings: AppSettings,
+    onSelectProfile: (String) -> Unit,
+    onOverlayEnabled: (Boolean) -> Unit,
+    onHideOverlayWhenRunning: (Boolean) -> Unit,
+    onStopSchedule: (StopSchedule) -> Unit,
+    onOpenSettings: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onPause: () -> Unit,
@@ -70,6 +81,11 @@ fun MainScreen(
         StatusCard(runState, permissions)
 
         RunControlCard(runState, stats, quickTest, fixedSeed, runMessage, onStart, onStop, onPause, onResume, onQuickTest, onFixedSeed)
+
+        RunOptionsCard(
+            profiles, activeId, settings, runState,
+            onSelectProfile, onOverlayEnabled, onHideOverlayWhenRunning, onStopSchedule, onOpenSettings,
+        )
 
         Text("权限检查清单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         PermissionItem(
@@ -99,7 +115,7 @@ fun MainScreen(
             onClick = onOpenBattery,
         )
 
-        OutlinedButton(onClick = onOpenGestureTest, modifier = Modifier.fillMaxWidth()) { Text("手势测试页（第 2 轮）") }
+        OutlinedButton(onClick = onOpenGestureTest, modifier = Modifier.fillMaxWidth()) { Text("手势测试页") }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             RestrictedSettingsGuide(onOpenAppDetails)
@@ -107,7 +123,7 @@ fun MainScreen(
     }
 }
 
-/** 第 3 轮临时运行控制（悬浮窗第 5 轮再做）：开始/暂停/停止 + 统计文字。 */
+/** 运行控制：开始/暂停/停止 + 统计文字（悬浮窗、通知提供同样的控制，三处状态同步）。 */
 @Composable
 private fun RunControlCard(
     runState: RunState,
@@ -127,8 +143,8 @@ private fun RunControlCard(
         runState == RunState.ManualPaused || runState == RunState.Resting
     Card {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("运行控制（临时）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("点“开始”后有 5 秒时间切换到拼多多视频页；第 4 轮前尚无前台检测，请自行确认页面。", style = MaterialTheme.typography.bodySmall)
+            Text("运行控制", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("点“开始”后切换到拼多多视频页即可；离开拼多多或进入非视频页会自动暂停。", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onStart, enabled = canStart) { Text("开始") }
                 if (runState == RunState.ManualPaused) Button(onClick = onResume) { Text("继续") }
