@@ -6,10 +6,15 @@ enum class FaultReason(val label: String) {
     OVERLAY_PERMISSION_LOST("悬浮窗权限已丢失"),
 }
 
-/** 自动暂停原因（由第 4 轮的守卫模块触发；第 1 轮只定义）。 */
+/** 自动暂停原因（由第 4 轮的守卫模块触发）。 */
 enum class AutoPauseReason(val label: String) {
     LEFT_APP("已离开拼多多"),
     NOT_VIDEO_PAGE("当前不是视频页"),
+    LIVE_ROOM("直播间"),
+    PRODUCT_PAGE("商品页"),
+    SEARCH_PAGE("搜索页"),
+    PAYMENT_PAGE("支付页"),
+    DIALOG("出现弹窗"),
     USER_TOUCH("用户手动操作"),
     SCREEN_OFF("屏幕已熄灭"),
     GESTURE_CANCELLED("手势被取消"),

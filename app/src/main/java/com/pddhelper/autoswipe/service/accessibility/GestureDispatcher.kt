@@ -29,6 +29,11 @@ class GestureDispatcher(private val service: AccessibilityService) {
 
     val isBusy: Boolean get() = busy.get()
 
+    /** 最近一次手势结束的 elapsedRealtime；用于过滤自己手势引起的触摸/滚动事件（第 4 轮）。 */
+    @Volatile
+    var lastFinishedAtMs: Long? = null
+        private set
+
     suspend fun dispatch(plan: SwipePlan): GestureResult {
         if (!busy.compareAndSet(false, true)) {
             return GestureResult.BUSY.also(GestureStats::record)
@@ -36,6 +41,7 @@ class GestureDispatcher(private val service: AccessibilityService) {
         val result = try {
             withContext(NonCancellable) { runChain(plan) }
         } finally {
+            lastFinishedAtMs = android.os.SystemClock.elapsedRealtime()
             busy.set(false)
         }
         GestureStats.record(result)

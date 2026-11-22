@@ -8,6 +8,8 @@
     <!-- 前台服务（specialUse 类型，Android 14+ 必须声明） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 页面类自动暂停时震动提醒（普通权限，安装即授予，与网络无关） -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 注意：按项目边界，不申请任何网络权限（INTERNET / ACCESS_NETWORK_STATE 等） -->
 
     <application

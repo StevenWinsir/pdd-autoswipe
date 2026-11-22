@@ -2,10 +2,12 @@
 <!--
   第 1 轮：只订阅窗口状态/内容变化，包名限定为拼多多和本 App，避免全局事件风暴。
   第 2 轮：开启 flagRetrieveInteractiveWindows，用于读取活动窗口边界（分屏/横屏下的坐标换算），不读取任何窗口内容。
+  第 4 轮：收窄为必要事件——窗口状态变化（前台确认）、滚动（用户手动滑动检测）、触摸交互开始（用户触摸检测）；
+  不再订阅 windowContentChanged（页面识别改为滑动前/低频主动采样，不靠内容事件风暴）。
   拼多多包名在此处是静态声明；若以后适配其他 App，需同步修改此处。
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeViewScrolled|typeTouchInteractionStart"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
     android:canPerformGestures="true"
