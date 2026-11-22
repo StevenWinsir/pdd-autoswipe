@@ -43,11 +43,15 @@ private fun MainRoute(viewModel: MainViewModel) {
     val quickTest by viewModel.quickTest.collectAsState()
     val fixedSeed by viewModel.fixedSeed.collectAsState()
     val runMessage by viewModel.runMessage.collectAsState()
+    val profiles by viewModel.profiles.collectAsState()
+    val activeId by viewModel.activeId.collectAsState()
+    val settings by viewModel.settings.collectAsState()
 
     // 从系统设置返回后立即刷新；停留在本页时每秒轮询一次，保证 2 秒内反映最新状态
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.ensureServiceIfNeeded()
             while (true) {
                 viewModel.refresh()
                 delay(1000)
@@ -68,6 +72,18 @@ private fun MainRoute(viewModel: MainViewModel) {
         quickTest = quickTest,
         fixedSeed = fixedSeed,
         runMessage = runMessage,
+        profiles = profiles,
+        activeId = activeId,
+        settings = settings,
+        onSelectProfile = viewModel::selectProfile,
+        onOverlayEnabled = { on ->
+            viewModel.setOverlayEnabled(on)
+            // 没有悬浮窗权限时，开关只是记下意图，同时引导去授权
+            if (on && !permissions.overlayGranted) SettingsNavigator.openOverlay(context)
+        },
+        onHideOverlayWhenRunning = viewModel::setHideOverlayWhenRunning,
+        onStopSchedule = viewModel::setStopSchedule,
+        onOpenSettings = { context.startActivity(android.content.Intent(context, SettingsActivity::class.java)) },
         onStart = viewModel::startRun,
         onStop = viewModel::stopRun,
         onPause = viewModel::pauseRun,

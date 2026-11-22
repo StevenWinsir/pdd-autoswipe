@@ -7,7 +7,7 @@ import kotlin.math.abs
  * 停留时长抽样（2.2）：截断对数正态；若最近 3 次间隔差值都小于 0.5 s
  * （即最近 4 个停留彼此过于接近），下一次强制重抽，直到与上一次相差 ≥ 0.5 s。
  */
-class DwellSampler(private val p: SchedulerParams, private val random: RandomSource) {
+class DwellSampler(@Volatile var p: SchedulerParams, private val random: RandomSource) {
     private val recent = ArrayDeque<Long>() // 最近 4 个停留（毫秒）
 
     fun next(): Long {

@@ -201,3 +201,58 @@
 - **真机第一件事：导出拼多多视频页/直播/商品/搜索/弹窗的节点树，标定 `PageRules`**（`guard/PageClassifier.kt`），并确认桌面/微信时 `rootInActiveWindow` 的行为，再过上表"需真机验证"项。
 - 第 5 轮：悬浮窗接入 `ExclusionZoneProvider`；颜色/文案读 `RunState`（`AutoPaused.reason` 已含具体原因）；`SchedulerController.guardConfig`/`PageRules` 接设置与 DataStore；把页面类暂停的悬浮窗变色与现有震动合并。
 - 第 6 轮保活：守卫循环跑在 `SchedulerController` 的进程级协程里，前台服务接管后应由它持有。
+
+## 第 5 轮：悬浮窗、通知与配置管理（2026-11-22）
+
+### 完成内容
+- **悬浮球与面板**（`overlay/OverlayController`，纯 View）：可拖动、松手吸附左右边缘、位置按（边, 纵向比例）存入 DataStore（重启进程后位置不变，模拟器已验证）；点击展开面板（状态、已滑次数、运行时长、下次滑动倒计时、方案名、开始/暂停(继续)/停止），8 秒自动收起；颜色：绿运行/黄自动暂停/灰手动暂停/蓝休息/红异常（空闲、已停止为浅灰蓝）。窗口 `NOT_FOCUSABLE|NOT_TOUCH_MODAL`，窗口只有球/面板大小，不拦截其余区域触摸。
+- **手势禁区**：悬浮窗占用矩形实时写入 `OverlayZones`（外加 24px 余量），`SchedulerController` 把它传给 `SwipePlanner`；手势测试页也用它。避不开时按第 2 轮约定返回 null → 暂停。
+- **保持亮屏 / 隐藏**：运行期间窗口带 `FLAG_KEEP_SCREEN_ON`（无需唤醒锁权限）；"运行时隐藏悬浮球"只把 View 设为 GONE，窗口保留，亮屏仍有效。关闭悬浮窗时，主界面与通知都提示"屏幕可能熄灭"。
+- **前台服务与通知**（`RunForegroundService`，specialUse）：常驻通知显示状态、方案、已上滑次数，按钮 暂停/继续、停止；服务持有悬浮窗；悬浮球开启或运行进行中才存活。悬浮窗权限被收回 → 发 `OverlayPermissionLost`（异常），恢复 → `OverlayPermissionRestored`。到定时/总上限自动停止时发一条普通通知。
+- **三处同步**：主界面、悬浮窗、通知都只订阅 `RunStateHub.state`/统计 StateFlow，只发意图事件，更新为一次 StateFlow 发射内（毫秒级）。
+- **配置方案**（`data/`）：内置「快速」「佛系」「沉浸」三套只读（「佛系」= 交接书 1.5 默认值，为默认方案）；复制、重命名、删除、设为默认；纯逻辑 `ProfileOps` + `ProfileValidator`（字段级错误）+ `ProfileCodec`（文本序列化，损坏字段回落默认）。`AppData`（DataStore）保存方案与设置，`PddApp` 在进程启动时加载。
+- **运行中切换方案**：`SchedulerController` 订阅方案变化 → `SwipePlanner.update` + `Scheduler.updateParams`，下一次滑动/下一轮抽样起生效；日志（tag `PddScheduler`）每行带 `[方案名]`，切换时打印 `profile switched`。会话/休息/总上限的截止时间不重算。
+- **设置页**（`SettingsActivity`/`SettingsScreen`，Compose）：1.5 全部参数，用双端滑块/滑块 + 当前数值 + 简短说明；字段级错误实时标红，保存时列出所有错误并拒绝保存；内置模板只读。
+- **定时停止**（`StopSchedule`）：不定时 / 运行 X 分钟 / 到某时间点（已过则指次日）；开始时换算时长，之后每秒按单调时钟检查，到点停止并通知。
+
+### 改动的前几轮文件（及原因）
+- `Scheduler`：`params` 改为可更新（`updateParams`）、新增 `nextSwipeAtMs` 流（倒计时用）；`DwellSampler.p` 改为可变；`SwipePlanner` 增加 `update`。原有调度器测试全部不变且通过。
+- `SchedulerController`：`start` 增加停止原因/定时/方案切换/禁区；新增 `startWithActiveProfile`；调试开关（测试模式/固定种子）从 ViewModel 移到控制器，使悬浮窗开始按钮行为一致。
+- `RunForegroundService`（原空壳）重写；`MainViewModel/MainScreen/MainActivity` 接入方案、悬浮球选项、定时；`GestureTestViewModel` 接入禁区；清单加 `PddApp` 与 `SettingsActivity`。删除 `overlay`/`data` 占位文件。
+
+### 主要新增文件
+`data/{ParamProfile,StopSchedule,AppData}.kt`、`overlay/{OverlayController,OverlayLogic}.kt`、`service/foreground/NotificationModel.kt`、`app/ui/{SettingsActivity,SettingsScreen,SettingsViewModel,RunOptionsCard}.kt`、`PddApp.kt`、`res/drawable/ic_notification.xml`；测试 `data/ProfileTest`(12)、`data/StopScheduleTest`(4)、`overlay/OverlayLogicTest`(6)、`service/NotificationModelTest`(4)、`SchedulerTest` +1。
+
+### 验收结果
+单元测试 121/121 通过（本轮新增 27）；`assembleDebug`、`assembleRelease`（R8）通过；清单无网络权限。
+测试环境：**无真机**；仅 Android 模拟器 asterlink-api36（Android 16 / API 36，1080×2400）上做了冒烟：安装、授权、无障碍连接、悬浮球显示、展开面板、拖动吸附到左边缘并记忆、面板点"开始"后球变黄/面板与主界面同步显示"自动暂停：已离开拼多多"、常驻通知含 2 个按钮、强杀进程重启后位置保持、无崩溃。
+
+| 项 | 结果 |
+|---|---|
+| 悬浮球拖到任意位置、吸附边缘；重启后位置不变 | 通过（模拟器） |
+| 五种状态颜色切换正确 | 逻辑通过（单测）；模拟器目视确认 黄/红/浅灰蓝；绿/灰/蓝需真机 |
+| 悬浮球任意位置，100 次路径不经过 | 通过（单测：全屏 42 个位置 × 左右手 × 100 次，无一穿过；测试页同样接入） |
+| 悬浮窗存在时手动操作拼多多不被拦截 | 需真机验证（设计：窗口仅球/面板大小、不抢焦点） |
+| 悬浮窗/通知栏/主界面任一处暂停，其余 1 秒内同步 | 通过（同一状态源；模拟器悬浮窗与主界面同步已见）；通知栏按钮需真机点验 |
+| 非法参数无法保存并提示具体项 | 通过（单测 + 设置页逻辑）；设置页界面未做模拟器截图 |
+| 运行中切换方案下一次滑动按新参数 | 通过（单测 `updateParams`）；真机看日志 `profile switched` 确认 |
+| 定时 5 分钟到点自动停止并发通知 | 逻辑通过（`StopSchedule` 单测）；到点通知需真机/模拟器实跑 |
+| 运行期间屏幕不熄灭；关闭悬浮窗有提示 | 提示已实现（主界面+通知）；亮屏标志需真机长时验证 |
+
+### 设计选择 / 需要说明的点
+1. 「佛系」模板 = 交接书 1.5 默认值；快速/沉浸为估计值，按使用感受调整。
+2. 定时"运行 X 分钟"按墙上经过时间计（含暂停），与方案里"总运行上限"（不含暂停）独立，先到者生效；定时只能在未运行时修改。
+3. "本次运行时长"为开始后经过的时间（含暂停）。
+4. 重启手机后悬浮球不会自动出现，需打开一次 App（后台启动前台服务受系统限制）。
+5. 悬浮窗权限未授予时，"显示悬浮球"开关会引导去授权；服务运行中权限被收回才进入"异常"。
+6. 展开面板时会成为手势禁区的一部分（8 秒自动收起），避不开则暂停。
+7. `AppData.init` 在 `Application.onCreate` 同步读一次 DataStore（小文件），保证初值即真实数据。
+
+### 已知问题
+- 通知"自动停止"提醒依赖通知权限；未授权时静默。
+- 设置页、通知栏按钮、定时到点未在真机验证；前几轮遗留（测试页返回栏、短滑阈值标定、PageRules 真机标定）仍未处理。
+- 方案切换不重算已定的会话/休息/总上限截止时间。
+
+### 给下一轮的提醒
+- 第 6 轮保活：服务已是前台服务并持有悬浮窗/通知，可在此基础上做厂商引导、断开提醒；`StopCause` 可复用于统计页。
+- 真机首测建议：权限→悬浮球拖动→测试页 100 次→主界面开始→通知栏暂停/继续→切换方案看日志→定时 5 分钟。

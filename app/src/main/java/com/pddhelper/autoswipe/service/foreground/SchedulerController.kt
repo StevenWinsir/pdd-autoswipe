@@ -2,6 +2,10 @@ package com.pddhelper.autoswipe.service.foreground
 
 import android.os.SystemClock
 import android.util.Log
+import com.pddhelper.autoswipe.data.AppData
+import com.pddhelper.autoswipe.data.ParamProfile
+import com.pddhelper.autoswipe.data.ProfileValidator
+import com.pddhelper.autoswipe.data.StopSchedule
 import com.pddhelper.autoswipe.engine.gesture.GestureGenerator
 import com.pddhelper.autoswipe.engine.gesture.GestureParams
 import com.pddhelper.autoswipe.engine.gesture.GestureParamsValidator
@@ -17,6 +21,7 @@ import com.pddhelper.autoswipe.guard.GuardConfig
 import com.pddhelper.autoswipe.guard.GuardController
 import com.pddhelper.autoswipe.guard.GuardEnvironment
 import com.pddhelper.autoswipe.guard.GuardSnapshot
+import com.pddhelper.autoswipe.overlay.OverlayZones
 import com.pddhelper.autoswipe.service.accessibility.AccessibilityGuardEnvironment
 import com.pddhelper.autoswipe.service.accessibility.AccessibilitySwipeActuator
 import com.pddhelper.autoswipe.service.accessibility.SwipeAccessibilityService
@@ -31,7 +36,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import java.time.LocalDateTime
 
 /**
  * 进程级调度控制器：把状态机、调度器、真实执行器接起来，供主界面（第 3 轮临时按钮）
@@ -58,18 +67,67 @@ object SchedulerController {
 
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
 
+    /** 停止原因：通知据此区分"用户停止"与"到点自动停止"（5.7）。 */
+    enum class StopCause { USER, TIMER, LIMIT }
+
+    private val _stopCause = MutableStateFlow<StopCause?>(null)
+    val stopCause: StateFlow<StopCause?> = _stopCause.asStateFlow()
+
+    /** 本次运行使用的方案名（悬浮窗/通知显示）；运行中切换方案后随之更新。 */
+    private val _profileName = MutableStateFlow(AppData.activeProfile.name)
+    val profileName: StateFlow<String> = _profileName.asStateFlow()
+
+    private val _nextSwipeAtMs = MutableStateFlow<Long?>(null)
+    /** 下一次滑动的预计时刻（单调时钟）；null = 当前没有倒计时。 */
+    val nextSwipeAtMs: StateFlow<Long?> = _nextSwipeAtMs.asStateFlow()
+
+    @Volatile
+    var runStartedAtMs: Long? = null
+        private set
+
+    /** 临时调试开关（第 3 轮遗留，保留在主界面）：会话 2 分钟/休息 1 分钟；固定种子。 */
+    val quickTest = MutableStateFlow(false)
+    val fixedSeed = MutableStateFlow(false)
+
+    fun nowMs(): Long = clock.nowMs()
+
+    private fun effectiveScheduler(profile: ParamProfile) =
+        profile.scheduler.let { p ->
+            val q = if (quickTest.value) SchedulerParams.quickTest(p) else p
+            if (fixedSeed.value) q.copy(debugSeed = FIXED_SEED) else q
+        }
+
+    /** 用当前方案和设置开始（主界面、悬浮窗共用）。@return null = 已开始；否则为不能开始的原因。 */
+    @Synchronized
+    fun startWithActiveProfile(): String? {
+        val profile = AppData.activeProfile
+        val errors = ProfileValidator.validate(profile)
+        if (errors.isNotEmpty()) return "方案“${profile.name}”参数有误：${errors.first().message}"
+        val schedule = AppData.settings.value.stopSchedule
+        StopSchedule.validate(schedule)?.let { return it }
+        return start(effectiveScheduler(profile), profile.gesture, schedule, profile.name)
+    }
+
     /** @return null = 已开始；否则为不能开始的原因（界面直接展示）。 */
     @Synchronized
-    fun start(params: SchedulerParams, gestureParams: GestureParams = GestureParams()): String? {
+    fun start(
+        params: SchedulerParams,
+        gestureParams: GestureParams = GestureParams(),
+        stopSchedule: StopSchedule = StopSchedule.Off,
+        profileName: String = AppData.activeProfile.name,
+    ): String? {
         val errors = SchedulerParamsValidator.validate(params) + GestureParamsValidator.validate(gestureParams)
         if (errors.isNotEmpty()) return errors.first().message
         if (job?.isActive == true) return "已在运行"
         if (RunStateHub.state.value == RunState.Stopped) RunStateHub.dispatch(RunEvent.Reset)
         if (!RunStateHub.dispatch(RunEvent.Start)) return "当前状态不能开始：${RunStateHub.state.value}"
 
+        _stopCause.value = null
+        _profileName.value = profileName
         val seed = params.debugSeed
         val random = if (seed != null) RandomSource.withSeed(seed) else RandomSource.create()
-        val planner = SwipePlanner(GestureGenerator(random), gestureParams, params.shortSwipeDistance)
+        // 悬浮窗所在区域是手势禁区：生成的路径不会经过悬浮球（2.5）
+        val planner = SwipePlanner(GestureGenerator(random), gestureParams, params.shortSwipeDistance, OverlayZones)
         val svc = SwipeAccessibilityService.instance
         val guard = GuardController(
             config = guardConfig,
@@ -81,6 +139,8 @@ object SchedulerController {
             alert = svc?.let { VibrateAlert(it) } ?: GuardAlert.NONE,
         )
         this.guard = guard
+        // 日志带方案名：运行中切换方案后，从日志可确认新参数何时生效
+        val name = { _profileName.value }
         val scheduler = Scheduler(
             params = params,
             random = random,
@@ -88,34 +148,71 @@ object SchedulerController {
             actuator = AccessibilitySwipeActuator(planner, gate = guard::preSwipeCheck),
             state = RunStateHub.state,
             dispatch = RunStateHub::dispatch,
-            log = { Log.d(TAG, it) },
+            log = { Log.d(TAG, "[${name()}] $it") },
         )
         _stats.value = SchedulerStats()
+        runStartedAtMs = clock.nowMs()
         job = scope.launch {
             val forward = launch { scheduler.stats.collect { _stats.value = it } }
+            val countdown = launch { scheduler.nextSwipeAtMs.collect { _nextSwipeAtMs.value = it } }
             val guardJob = launch { guard.run() }
+            val timer = launch { runStopTimer(stopSchedule) }
+            // 运行中切换/编辑方案：下一次滑动起按新参数（drop(1) 跳过启动时的初值）
+            val switcher = launch {
+                combine(AppData.profiles, AppData.activeId) { st, id -> st.find(id) ?: st.default }
+                    .drop(1)
+                    .collect { p ->
+                        if (ProfileValidator.validate(p).isNotEmpty()) return@collect
+                        planner.update(p.gesture, p.scheduler.shortSwipeDistance)
+                        scheduler.updateParams(effectiveScheduler(p))
+                        _profileName.value = p.name
+                        Log.d(TAG, "profile switched -> ${p.name}; applies from the next swipe")
+                    }
+            }
             try {
                 scheduler.run()
             } finally {
-                guardJob.cancel()
+                guardJob.cancel(); timer.cancel(); switcher.cancel(); countdown.cancel()
                 if (this@SchedulerController.guard === guard) this@SchedulerController.guard = null
                 forward.cancel()
                 _stats.value = scheduler.stats.value
+                _nextSwipeAtMs.value = null
+                // 没有人标记原因而状态已是"已停止" = 调度器自己到了总运行上限
+                if (RunStateHub.state.value == RunState.Stopped && _stopCause.value == null) _stopCause.value = StopCause.LIMIT
             }
         }
         return null
     }
 
+    /**
+     * 定时停止（R-14）：开始时把"X 分钟 / 到某时刻"换算成时长，之后只看单调时钟，
+     * 每秒检查一次（系统休眠、改时间都不影响）。到点发出停止并标记原因，由服务发通知。
+     */
+    private suspend fun runStopTimer(schedule: StopSchedule) {
+        val delayMs = StopSchedule.delayMs(schedule, LocalDateTime.now()) ?: return
+        val deadline = clock.nowMs() + delayMs
+        while (true) {
+            val left = deadline - clock.nowMs()
+            if (left <= 0) break
+            delay(minOf(left, 1000L))
+        }
+        stopInternal(StopCause.TIMER)
+    }
+
     /** 先发停止意图，再取消协程：之后不会再有新手势发出（已在途的手势最多再走完一段，< 1 秒）。 */
+    fun stop() = stopInternal(StopCause.USER)
+
     @Synchronized
-    fun stop() {
-        RunStateHub.dispatch(RunEvent.Stop)
+    private fun stopInternal(cause: StopCause) {
+        if (RunStateHub.dispatch(RunEvent.Stop)) _stopCause.value = cause
         job?.cancel()
         job = null
     }
 
     /** 无障碍服务检测到用户触摸/滚动时调用（2.4）。 */
     fun onUserIntervention() { guard?.onUserIntervention() }
+
+    private const val FIXED_SEED = 20260101L
 
     fun pause() { RunStateHub.dispatch(RunEvent.ManualPause) }
     fun resume() { RunStateHub.dispatch(RunEvent.ManualResume) }
