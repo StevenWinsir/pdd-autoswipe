@@ -42,3 +42,51 @@
 - 先在真机逐项过上表"需真机验证"项，尤其 Android 13+ 受限设置流程与各品牌 ROM 的跳转页。
 - 第 2 轮需要在 `SwipeAccessibilityService` 暴露手势分发入口（如 companion 实例或 Hub），并把手势取消回调接到状态机的 `AutoPause(GESTURE_CANCELLED)`。
 - 构建：`./gradlew :app:testDebugUnitTest :app:assembleDebug`（需联网拉依赖；缓存不全时 `--offline` 会失败）。
+
+## 第 2 轮：手势引擎（2026-11-22）
+
+### 完成内容
+- **随机分布**（`engine/random/RandomSource`）：均匀、均匀整数、截断正态、截断对数正态、伯努利；支持固定种子。对数正态由"最短/平均/最长"反推参数：固定 σ=0.6，对数域数值积分（辛普森）+ 二分，使**截断后**均值等于设定平均值；超界样本重抽（不硬截断），重抽 1000 次仍失败退化为均匀（保证不越界）。反推结果按参数缓存。
+- **手势参数与校验**（`GestureParams`/`GestureParamsValidator`）：1.5 全部位置/弯曲/时长参数（百分比）+ 左右手 + 5% 边缘留白；校验最小≤最大、范围在安全区内、起点在终点下方、最大可能距离达到下限（"过短组合直接拒绝"），错误带字段名。停留/概率/会话类参数属第 3、5 轮，未做。
+- **手势生成**（`GestureGenerator`）：起点 X 截断正态（右手中心 55%，左手镜像）、起点 Y 先限制到"能保证距离下限"的子区间再抽终点 Y、横向偏移、二次贝塞尔（控制点偏向手势一侧：右手向右凸、左手向左凸）、时长（截断正态，与距离弱相关 + 独立随机）。路径 3～5 段，时间均分后经 smoothstep 映射到曲线参数 → 短-长-长-短，近似加速/匀速/减速。所有点钳制在安全区内。
+- **安全区与禁区**：`ScreenArea`（显示器坐标系，left/top 可非 0，支持分屏/横屏）、`PixelRect`、`ExclusionZoneProvider`（第 5 轮悬浮窗实现）；路径与禁区相交则整体重抽，60 次仍避不开返回 null（调用方应暂停）。
+- **手势分发**（`service/accessibility/GestureDispatcher`）：同一时刻只允许一个手势（原子标志，忙则返回 BUSY）；一次滑动由多段续接描边组成，**系统要求续接描边放在后续手势里**，故在上一段 onCompleted 里再分发下一段；分发过程 NonCancellable，避免描边悬在"按下"状态；onCancelled → 计入 `GestureStats` 并发 `AutoPause(GESTURE_CANCELLED)`（状态机仅在运行中接受）。服务暴露 `SwipeAccessibilityService.instance`。
+- **可用区域**（`ScreenAreaResolver`）：活动应用窗口边界 ∩（显示器 − 状态栏/导航栏/挖孔）；取不到返回 null。
+- **手势测试页**（`GestureTestActivity` + `TraceCanvasView`）：主界面新增入口；全屏画布绘制**实际收到**的触摸轨迹（绿点起点、红圈终点、取消的轨迹为红线）+ 起点散点 + 散点统计；按钮：执行一次、连续 50 次、停止、清空、"5 秒后在前台应用执行"（用于真机拼多多验证）；参数面板（左右手、双端滑块）实时调节并显示校验错误。
+
+### 改动的前几轮文件（及原因）
+- `SwipeAccessibilityService`：增加 `instance` 与 `gestureDispatcher`（第 1 轮提醒中已预告）。
+- `accessibility_service_config.xml`：新增 `flagRetrieveInteractiveWindows`，仅用于读取活动窗口边界（分屏坐标换算），不读窗口内容。
+- `MainScreen`/`MainActivity`/`AndroidManifest`：加测试页入口与 Activity 声明。
+- 删除 `engine/gesture`、`engine/random` 的占位文件。
+
+### 主要新增文件
+`engine/random/RandomSource.kt`、`engine/gesture/{Geometry,GestureParams,SwipePlan,GestureGenerator,GestureStats,ScatterStats}.kt`、`service/accessibility/{GestureDispatcher,ScreenAreaResolver}.kt`、`app/ui/{GestureTestActivity,GestureTestScreen,GestureTestViewModel,TraceCanvasView}.kt`；测试 `engine/RandomSourceTest`（8 项）、`engine/GestureGeneratorTest`（13 项）。
+
+### 验收结果
+单元测试合计 36/36 通过（本轮 21 项）；`assembleDebug`、`assembleRelease`（R8）均通过。
+
+测试环境：仅 Android 模拟器（asterlink-api36，Android 16 / API 36，1080×2400，竖屏）。**无真机，真机项均需验证。**
+
+| 项 | 结果 |
+|---|---|
+| 单测：10000 次手势参数全在设定范围、安全区内，距离达下限 | 通过（4 种区域：全屏/扣系统栏/分屏偏移/横屏；另有左手、极端参数各 5000～10000 次） |
+| 单测：对数正态 10000 次均值误差 ≤10%、不越界 | 通过（默认 3/9/45 及另外 5 组参数；边界处无扎堆） |
+| 测试页"执行一次"出现曲线，方向与左右手一致 | 通过（模拟器截图：右手曲线向右凸；左手由单测断言控制点方向，UI 切换左手未截图） |
+| "连续 50 次"起点呈团状、无明显重复 | 通过（模拟器：n=52，起点均值 X53%/Y73%，σ 6.3%/3.7%，不同位置 48/52；肉眼为团状） |
+| 真机拼多多视频页手动触发一次并成功切到下一个视频 | 需真机验证（用测试页"5 秒后在前台应用执行"） |
+| 手势执行中手指按住 → 收到"取消"并记录 | 需真机验证（取消处理与计数已实现；模拟器上用 `adb input swipe` 因时序未能稳定打断手势，未取得证据） |
+| 横屏、分屏坐标换算正确不越界 | 部分通过：单测覆盖分屏偏移与横屏区域；`ScreenAreaResolver` 的真实窗口边界需真机/模拟器分屏验证 |
+
+### 已知问题
+- 测试页顶部"‹ 返回"栏在模拟器上不可见（系统返回键可用），待查（疑与 edge-to-edge 下主题/内容色有关）。
+- 测试页参数只存内存，不持久化（方案管理属第 5 轮）。
+- `GestureDispatcher` 的多段续接在每段之间有一次回调往返延迟，速度曲线在真机上的平滑度需用肉眼/日志确认；若段间出现明显顿挫，可减少段数。
+- API 26–29 无可靠 insets 接口，只依赖 5% 边缘留白。
+- 未实现禁区的真实提供者（悬浮窗是第 5 轮），只有接口与单测。
+
+### 给下一轮的提醒
+- 调度器调用 `SwipeAccessibilityService.instance?.gestureDispatcher.dispatch(plan)`；`null` 实例、`ScreenAreaResolver` 返回 null、`generate` 返回 null、结果 BUSY/REJECTED 都应当"暂停/不滑"。
+- 取消回调已经发 `AutoPause(GESTURE_CANCELLED)`；第 3 轮要决定其恢复时机（交接书 2.4：8～15 s 后恢复，属第 4 轮守卫）。
+- `RandomSource` 对数正态已内置参数缓存，停留抽样可直接用 `truncatedLogNormal(min, mean, max)`。
+- 短滑补滑（第 3 轮）需要一个"较小 minDistance / 终点 Y"的参数副本，现有 `GestureParams` 可直接复用。

@@ -26,6 +26,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".app.ui.GestureTestActivity"
+            android:exported="false" />
+
         <service
             android:name=".service.accessibility.SwipeAccessibilityService"
             android:exported="false"

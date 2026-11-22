@@ -71,5 +71,6 @@ private fun MainRoute(viewModel: MainViewModel) {
         },
         onOpenBattery = { SettingsNavigator.openBattery(context) },
         onOpenAppDetails = { SettingsNavigator.openAppDetails(context) },
+        onOpenGestureTest = { context.startActivity(android.content.Intent(context, GestureTestActivity::class.java)) },
     )
 }
