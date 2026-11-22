@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">拼多多上滑助手</string>
+    <string name="accessibility_service_label">拼多多上滑助手</string>
+    <string name="accessibility_service_description">仅用于在拼多多中执行上滑手势，以及判断当前前台页面是否为视频页。不会读取、记录或上传页面中的任何个人数据，本应用没有联网权限。</string>
+</resources>

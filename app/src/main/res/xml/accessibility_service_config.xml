@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  第 1 轮：只订阅窗口状态/内容变化，包名限定为拼多多和本 App，避免全局事件风暴。
+  拼多多包名在此处是静态声明；若以后适配其他 App，需同步修改此处。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="100"
+    android:packageNames="com.xunmeng.pinduoduo,com.pddhelper.autoswipe" />
