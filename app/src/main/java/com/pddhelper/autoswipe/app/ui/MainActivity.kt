@@ -39,6 +39,10 @@ private fun MainRoute(viewModel: MainViewModel) {
     val context = LocalContext.current
     val permissions by viewModel.permissions.collectAsState()
     val runState by viewModel.runState.collectAsState()
+    val stats by viewModel.schedulerStats.collectAsState()
+    val quickTest by viewModel.quickTest.collectAsState()
+    val fixedSeed by viewModel.fixedSeed.collectAsState()
+    val runMessage by viewModel.runMessage.collectAsState()
 
     // 从系统设置返回后立即刷新；停留在本页时每秒轮询一次，保证 2 秒内反映最新状态
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -60,6 +64,16 @@ private fun MainRoute(viewModel: MainViewModel) {
     MainScreen(
         permissions = permissions,
         runState = runState,
+        stats = stats,
+        quickTest = quickTest,
+        fixedSeed = fixedSeed,
+        runMessage = runMessage,
+        onStart = viewModel::startRun,
+        onStop = viewModel::stopRun,
+        onPause = viewModel::pauseRun,
+        onResume = viewModel::resumeRun,
+        onQuickTest = viewModel::setQuickTest,
+        onFixedSeed = viewModel::setFixedSeed,
         onOpenAccessibility = { SettingsNavigator.openAccessibility(context) },
         onOpenOverlay = { SettingsNavigator.openOverlay(context) },
         onOpenNotification = {

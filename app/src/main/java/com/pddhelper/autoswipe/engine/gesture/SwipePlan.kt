@@ -19,4 +19,13 @@ data class SwipePlan(
     /** 全部采样点（段与段之间的衔接点只算一次）。 */
     val allPoints: List<Pt>
         get() = segments.flatMapIndexed { i, s -> if (i == 0) s.points else s.points.drop(1) }
+
+    /** 反向方案（起终点互换、段序与点序反转），用于"回看"的下滑。 */
+    fun reversed(): SwipePlan = SwipePlan(
+        start = end,
+        end = start,
+        control = control,
+        totalDurationMs = totalDurationMs,
+        segments = segments.asReversed().map { StrokeSegment(it.points.asReversed(), it.durationMs) },
+    )
 }
