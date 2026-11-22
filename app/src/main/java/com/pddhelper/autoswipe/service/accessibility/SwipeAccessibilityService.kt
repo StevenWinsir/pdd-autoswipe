@@ -3,12 +3,16 @@ package com.pddhelper.autoswipe.service.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
+import android.os.SystemClock
+import com.pddhelper.autoswipe.guard.GuardConfig
+import com.pddhelper.autoswipe.guard.InterventionFilter
+import com.pddhelper.autoswipe.service.foreground.SchedulerController
 import com.pddhelper.autoswipe.state.RunEvent
 import com.pddhelper.autoswipe.state.RunStateHub
 
 /**
  * 无障碍服务（第 1 轮骨架）：只负责把"连接/断开"上报给全局状态机。
- * 手势分发见 [GestureDispatcher]（第 2 轮）；前台与页面检测（第 4 轮）暂未实现。
+ * 手势分发见 [GestureDispatcher]（第 2 轮）；前台/页面检测与用户介入见 guard 模块（第 4 轮）。
  */
 class SwipeAccessibilityService : AccessibilityService() {
 
@@ -18,11 +22,34 @@ class SwipeAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        lastEventPackage = null
         RunStateHub.dispatch(RunEvent.AccessibilityConnected)
     }
 
+    /**
+     * 第 4 轮：只做两件事，都不读取、不记录页面内容：
+     * 1) 记下最近一次窗口状态事件的包名（前台双重确认的一半）；
+     * 2) 判断是否为"用户自己的操作"（触摸开始 / 拼多多内的滚动，且不是自己手势造成的）并通知守卫。
+     */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // 第 4 轮实现；此处不读取、不记录任何页面内容。
+        event ?: return
+        val config = SchedulerController.guardConfig
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
+                event.packageName?.toString()?.let { lastEventPackage = it }
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START ->
+                if (isUserEvent(InterventionFilter.EventKind.TOUCH_START, config)) SchedulerController.onUserIntervention()
+            AccessibilityEvent.TYPE_VIEW_SCROLLED ->
+                if (event.packageName?.toString() == config.targetPackage &&
+                    isUserEvent(InterventionFilter.EventKind.SCROLL, config)
+                ) SchedulerController.onUserIntervention()
+        }
+    }
+
+    private fun isUserEvent(kind: InterventionFilter.EventKind, config: GuardConfig): Boolean {
+        val d = gestureDispatcher
+        val since = d.lastFinishedAtMs?.let { SystemClock.elapsedRealtime() - it }
+        return InterventionFilter.isUserEvent(kind, d.isBusy, since, config)
     }
 
     override fun onInterrupt() {
@@ -47,5 +74,10 @@ class SwipeAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: SwipeAccessibilityService? = null
             private set
+
+        /** 最近一次窗口状态事件的包名（只会是拼多多或本 App，见包名过滤）；服务重连后清空。 */
+        @Volatile
+        var lastEventPackage: String? = null
+            internal set
     }
 }

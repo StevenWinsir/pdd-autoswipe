@@ -145,7 +145,9 @@ class Scheduler(
                 false
             }
             else -> { // null / BUSY / REJECTED
-                dispatch(RunEvent.AutoPause(AutoPauseReason.GESTURE_UNAVAILABLE))
+                // 第 4 轮：守卫的发前确认可能已把状态改成更具体的自动暂停原因，不要覆盖它
+                // （否则会变成"无法执行手势"，失去自动恢复）。
+                if (state.value == RunState.Running) dispatch(RunEvent.AutoPause(AutoPauseReason.GESTURE_UNAVAILABLE))
                 false
             }
         }

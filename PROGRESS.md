@@ -146,3 +146,58 @@
 - 第 4 轮守卫：直接发 `AutoPause(reason)` / `AutoResume`；调度器已能处理暂停与恢复（暂停期间计时冻结）。接入后删掉 `START_DELAY_MS`，并给 `GESTURE_CANCELLED` 加 8～15 s 自动恢复。
 - `SwipePlanner` 已留 `ExclusionZoneProvider` 参数，第 5 轮悬浮窗接入时在 `SchedulerController.start` 里传入即可。
 - 真机首测顺序建议：测试页"5 秒后在前台执行"→ 主界面"开始"跑 15 分钟（看 logcat tag `PddScheduler`）→ 标定短滑阈值 → 测试模式验证休息。
+
+## 第 4 轮：前台检测与安全守卫（2026-11-22）
+
+### 完成内容
+- **守卫模块 `guard/`**（纯逻辑 + 可注入环境，可虚拟时间测试）：
+  - `GuardEvaluator`：快照 → 裁决，优先级 灭屏/锁屏 > 离开拼多多 > 横屏 > 页面类型；任何"取不到"都当不确定 → 暂停。
+  - `GuardController`：每 0.8 s 采样；运行中条件不满足 → `AutoPause(原因)`；自动暂停中条件**连续 2 次**满足且介入暂停期已过 → `AutoResume`（≈1.6 s，满足"3 秒内恢复"）。手动暂停/休息中不采样、不干预（状态机也拒绝对它们的自动事件）。`GESTURE_UNAVAILABLE` 暂停不自动恢复（那是"不确定"，交给用户）。
+  - **发前最终确认** `preSwipeCheck()`：每次手势（含回看/补滑的每一下）发出前重新采样，不通过立即暂停并不滑。
+  - **用户介入**（2.4 三种手段）：① 触摸交互开始事件；② 拼多多内非自己手势引起的滚动事件；③ 自己手势被取消（`GESTURE_CANCELLED`）。统一暂停 8～15 s（`interventionHoldS`，可配置），期间再次介入会顺延。`InterventionFilter` 过滤自己手势期间/刚结束后的事件（触摸 0.6 s、滚动 2 s）。
+- **页面识别 `PageClassifier`**：特征打分 + 否决类别，规则全在 `PageRules` 数据里（不写控件 ID）。否决类别按序：支付、弹窗（类名含 Dialog/Popup/BottomSheet 或关键词）、搜索（输入框+“搜索”）、商品、直播；否则 全屏竖向可滚动容器 +2、右侧竖排点赞/评论/分享按钮组 +3、有输入框 −3，≥3 才算视频页，否则"未识别"→暂停。
+- **暂停原因入状态**：`AutoPauseReason` 新增 `LIVE_ROOM/PRODUCT_PAGE/SEARCH_PAGE/PAYMENT_PAGE/DIALOG`（`NOT_VIDEO_PAGE` 作"未识别页面"）。页面类暂停会**震动提醒**（`VibrateAlert`，新增普通权限 `VIBRATE`；悬浮窗变色属第 5 轮）。**不点击任何控件**，只读节点做本地匹配，文字不记录不上传。
+- **Android 环境采样 `AccessibilityGuardEnvironment`**：亮屏（`isInteractive`）、锁屏（`isKeyguardLocked`）、横屏、前台包名双重确认（最近窗口状态事件包名 与 活动窗口根节点包名一致才确认，不一致按"离开"）、页面节点树（深度 ≤14、节点 ≤600、仅可见节点、用完回收）。
+- **事件订阅收窄**：`windowStateChanged | viewScrolled | touchInteractionStart`，包名仍限拼多多+本 App；去掉了 `windowContentChanged`（页面识别改为低频主动采样）。
+- 删除第 3 轮临时的 5 秒开始延迟；点"开始"后若不在拼多多，立即自动暂停"已离开拼多多"，切到拼多多视频页后自动开始。
+
+### 改动的前几轮文件（及原因）
+- `engine/scheduler/Scheduler.kt`：手势返回 null/BUSY/REJECTED 时，**仅当状态仍是"运行中"才发 `GESTURE_UNAVAILABLE`**。否则守卫发前确认刚发的具体原因会被覆盖，失去自动恢复。原 12+14 项调度器测试不变且通过。
+- `state/RunState.kt`：只新增枚举值，状态机/转移表未改。
+- `GestureDispatcher`：记录 `lastFinishedAtMs`（过滤自身事件）。`AccessibilitySwipeActuator`：新增发前闸门参数。`SwipeAccessibilityService`、`SchedulerController`、`accessibility_service_config.xml`、`AndroidManifest.xml`：接线。删除 `guard/ModulePlaceholder.kt`。
+
+### 主要新增文件
+`guard/{PageClassifier,GuardEvaluator,GuardController}.kt`、`service/accessibility/{AccessibilityGuardEnvironment,VibrateAlert}.kt`；测试 `guard/PageClassifierTest`（14 项）、`guard/GuardTest`（18 项）。
+
+### 验收结果
+单元测试合计 94/94 通过（本轮新增 32）；`assembleDebug`、`assembleRelease`（R8）通过；清单仍无网络权限（仅新增 VIBRATE）。
+测试环境：**本轮没有真机，也没有运行模拟器**，所有涉及真实拼多多/系统行为的项均未验证。
+
+| 项 | 结果 |
+|---|---|
+| Home 回桌面 → 不再滑、"自动暂停：已离开拼多多"、回视频页 3 秒内恢复 | 逻辑通过（虚拟时间单测：离开后下个采样即暂停；恢复 ≤2.4 s）；**需真机验证**（尤其包名过滤下 `rootInActiveWindow` 在桌面的返回值） |
+| 切到微信/桌面/本 App 各 5 次均不滑 | 逻辑通过（单测含 5 种前台 + 发前最终确认）；需真机验证 |
+| 商品详情/直播间/搜索页自动暂停，返回视频流后恢复 | 逻辑通过（合成节点树）；**需真机验证并标定 `PageRules`**（真实节点特征未采集） |
+| 弹窗自动暂停+提醒，不点任何按钮 | 暂停/震动逻辑通过；代码中无任何 `performAction` 调用；需真机验证 |
+| 手指手动上滑 → 暂停约 10 s 后恢复 | 逻辑通过（20 个种子，恢复在 8～17 s）；**需真机验证**触摸/滚动事件在包名过滤下能否送达 |
+| 手动暂停后切出再切回仍保持手动暂停 | 通过（单测 + 状态机拒绝） |
+| 灭屏后不再发手势；亮屏解锁回视频页后恢复 | 逻辑通过；需真机验证 |
+| 30 分钟 CPU 均值 < 3% | 未测（需真机+性能分析器）；设计：0.8 s 采样，仅运行/自动暂停时采样，节点树限深限量 |
+
+### 设计选择 / 需要说明的点
+1. **"离开 App"靠主动采样而非事件**：包名过滤只订阅拼多多+本 App，切到桌面/微信不产生事件，所以用根节点包名判断；取不到根节点即视为离开（不确定就暂停）。
+2. **前台双重确认的口径**：事件包名（最近一次）与根节点包名必须一致，否则按不确定暂停；从本 App 切回拼多多时会晚一个事件才确认。
+3. **页面规则默认值是猜测**：真实拼多多节点特征需用真机导出标定（任务 2 要求），目前只有关键词与结构特征的占位值；若误判为"未识别"，会一直暂停——安全但不可用，需标定。
+4. **弹窗**：若弹窗是独立窗口并成为活动窗口，其根节点没有视频特征 → "未识别"暂停（也安全）；仅类名/关键词命中时显示为"出现弹窗"。未遍历其他窗口。
+5. 页面类暂停才震动；离开/灭屏不震动（用户自己造成的）。
+6. 守卫配置（包名、介入时长、规则）为内存默认值，持久化/设置页属第 5 轮。拼多多包名在无障碍 XML 里仍是静态的。
+
+### 已知问题
+- `TYPE_TOUCH_INTERACTION_START` 事件无包名，在设置了包名过滤时是否送达因系统而异；若收不到，用户触摸只能靠"拼多多内滚动事件"和"手势被取消"兜底（交接书风险表已预告）。
+- 用户上滑后若拼多多恰好在 2 s 内回传滚动事件，会被当成自己手势的余波而漏判（取舍：宁可少误判自己）。
+- 前几轮遗留（测试页返回栏、短滑阈值标定等）未处理。
+
+### 给下一轮的提醒
+- **真机第一件事：导出拼多多视频页/直播/商品/搜索/弹窗的节点树，标定 `PageRules`**（`guard/PageClassifier.kt`），并确认桌面/微信时 `rootInActiveWindow` 的行为，再过上表"需真机验证"项。
+- 第 5 轮：悬浮窗接入 `ExclusionZoneProvider`；颜色/文案读 `RunState`（`AutoPaused.reason` 已含具体原因）；`SchedulerController.guardConfig`/`PageRules` 接设置与 DataStore；把页面类暂停的悬浮窗变色与现有震动合并。
+- 第 6 轮保活：守卫循环跑在 `SchedulerController` 的进程级协程里，前台服务接管后应由它持有。
