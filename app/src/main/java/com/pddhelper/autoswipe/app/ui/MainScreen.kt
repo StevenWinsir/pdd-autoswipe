@@ -40,6 +40,12 @@ private val Green = Color(0xFF2E9E4F)
 private val Grey = Color(0xFF9E9E9E)
 private val Red = Color(0xFFD32F2F)
 
+private val PAGE_REASONS = setOf(
+    com.pddhelper.autoswipe.state.AutoPauseReason.NOT_VIDEO_PAGE, com.pddhelper.autoswipe.state.AutoPauseReason.LIVE_ROOM,
+    com.pddhelper.autoswipe.state.AutoPauseReason.PRODUCT_PAGE, com.pddhelper.autoswipe.state.AutoPauseReason.SEARCH_PAGE,
+    com.pddhelper.autoswipe.state.AutoPauseReason.PAYMENT_PAGE, com.pddhelper.autoswipe.state.AutoPauseReason.DIALOG,
+)
+
 @Composable
 fun MainScreen(
     permissions: PermissionSnapshot,
@@ -55,7 +61,7 @@ fun MainScreen(
     onSelectProfile: (String) -> Unit,
     onOverlayEnabled: (Boolean) -> Unit,
     onHideOverlayWhenRunning: (Boolean) -> Unit,
-    onLenientPageCheck: (Boolean) -> Unit,
+    onIgnorePageType: (Boolean) -> Unit,
     onDwellOverride: (com.pddhelper.autoswipe.data.DwellOverride) -> Unit,
     onStopSchedule: (StopSchedule) -> Unit,
     onOpenSettings: () -> Unit,
@@ -88,13 +94,13 @@ fun MainScreen(
     ) {
         Text("拼多多上滑助手", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
-        StatusCard(runState, permissions, gestureIssue, settings.lenientPageCheck, onLenientPageCheck, onOpenCalibration)
+        StatusCard(runState, permissions, gestureIssue, settings.ignorePageType, onIgnorePageType, onOpenCalibration)
 
         RunControlCard(runState, stats, quickTest, fixedSeed, runMessage, onStart, onStop, onPause, onResume, onQuickTest, onFixedSeed)
 
         RunOptionsCard(
             profiles, activeId, settings, runState,
-            onSelectProfile, onOverlayEnabled, onHideOverlayWhenRunning, onLenientPageCheck, onDwellOverride, onStopSchedule, onOpenSettings,
+            onSelectProfile, onOverlayEnabled, onHideOverlayWhenRunning, onIgnorePageType, onDwellOverride, onStopSchedule, onOpenSettings,
         )
 
         Text("权限检查清单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -188,7 +194,7 @@ private fun RunControlCard(
 }
 
 @Composable
-private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, gestureIssue: String?, lenient: Boolean, onLenientPageCheck: (Boolean) -> Unit, onOpenCalibration: () -> Unit) {
+private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, gestureIssue: String?, lenient: Boolean, onIgnorePageType: (Boolean) -> Unit, onOpenCalibration: () -> Unit) {
     val color = when (runState) {
         is RunState.Error -> Red
         RunState.Idle -> Green
@@ -209,10 +215,10 @@ private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, gest
                 if (runState is RunState.AutoPaused && runState.reason == com.pddhelper.autoswipe.state.AutoPauseReason.GESTURE_UNAVAILABLE) {
                     Text("原因：${gestureIssue ?: "未记录（请再试一次）"}", style = MaterialTheme.typography.bodySmall)
                 }
-                if (runState is RunState.AutoPaused && runState.reason == com.pddhelper.autoswipe.state.AutoPauseReason.NOT_VIDEO_PAGE) {
-                    Text("如果当前确实是视频页：可开启“宽松模式”（认不出页面类型也继续滑），或停止运行后做“页面校准”。", style = MaterialTheme.typography.bodySmall)
+                if (runState is RunState.AutoPaused && runState.reason in PAGE_REASONS) {
+                    Text("这是页面类型判断引起的暂停。想不管什么页面都继续上滑，可开启“忽略页面类型”；或停止运行后做“页面校准”。", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!lenient) Button(onClick = { onLenientPageCheck(true) }) { Text("开启宽松模式") }
+                        if (!lenient) Button(onClick = { onIgnorePageType(true) }) { Text("忽略页面类型") }
                         OutlinedButton(onClick = onOpenCalibration) { Text("去校准") }
                     }
                 }

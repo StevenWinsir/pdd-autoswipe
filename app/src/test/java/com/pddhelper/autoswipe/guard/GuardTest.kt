@@ -233,19 +233,38 @@ class GuardTest {
         assertEquals(RunState.AutoPaused(AutoPauseReason.USER_TOUCH), r.state.value)
     }
 
-    @Test fun `lenient mode lets unknown page through but not explicit non-video pages`() {
-        val unknown = snap(page = PageClassification(PageKind.UNKNOWN, 0, emptyList()))
-        assertEquals(GuardVerdict.Pause(AutoPauseReason.NOT_VIDEO_PAGE), GuardEvaluator.evaluate(unknown, config))
-        assertEquals(GuardVerdict.Ok, GuardEvaluator.evaluate(unknown.copy(lenientUnknown = true), config))
-        assertEquals(GuardVerdict.Ok, GuardEvaluator.evaluate(snap(page = null).copy(lenientUnknown = true), config))
-        // 明确识别的非视频页、离开应用、横屏、灭屏：宽松模式也照样暂停
-        fun lenient(s: GuardSnapshot) = GuardEvaluator.evaluate(s.copy(lenientUnknown = true), config)
-        assertEquals(GuardVerdict.Pause(AutoPauseReason.LIVE_ROOM), lenient(snap(page = PageClassification(PageKind.LIVE, 0, emptyList()))))
-        assertEquals(GuardVerdict.Pause(AutoPauseReason.PAYMENT_PAGE), lenient(snap(page = PageClassification(PageKind.PAYMENT, 0, emptyList()))))
-        assertEquals(GuardVerdict.Pause(AutoPauseReason.DIALOG), lenient(snap(page = PageClassification(PageKind.DIALOG, 0, emptyList()))))
-        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), lenient(snap(pkg = "com.tencent.mm")))
-        assertEquals(GuardVerdict.Pause(AutoPauseReason.LANDSCAPE), lenient(snap(landscape = true)))
-        assertEquals(GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF), lenient(snap(screenOn = false)))
+    @Test fun `ignore page type never pauses for any page kind`() {
+        // 关闭时：各类页面照旧暂停
+        for ((kind, reason) in listOf(
+            PageKind.UNKNOWN to AutoPauseReason.NOT_VIDEO_PAGE, PageKind.LIVE to AutoPauseReason.LIVE_ROOM,
+            PageKind.PRODUCT to AutoPauseReason.PRODUCT_PAGE, PageKind.SEARCH to AutoPauseReason.SEARCH_PAGE,
+            PageKind.PAYMENT to AutoPauseReason.PAYMENT_PAGE, PageKind.DIALOG to AutoPauseReason.DIALOG,
+        )) {
+            val s = snap(page = PageClassification(kind, 0, emptyList()))
+            assertEquals("$kind", GuardVerdict.Pause(reason), GuardEvaluator.evaluate(s, config))
+            // 开启“忽略页面类型”：一律放行
+            assertEquals("$kind", GuardVerdict.Ok, GuardEvaluator.evaluate(s.copy(ignorePageType = true), config))
+        }
+        assertEquals(GuardVerdict.Ok, GuardEvaluator.evaluate(snap(page = null).copy(ignorePageType = true), config))
+    }
+
+    @Test fun `ignore page type still pauses when not in the app or screen state is wrong`() {
+        fun v(s: GuardSnapshot) = GuardEvaluator.evaluate(s.copy(ignorePageType = true), config)
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = "com.tencent.mm")))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = null)))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LANDSCAPE), v(snap(landscape = true)))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF), v(snap(screenOn = false)))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF), v(snap(locked = true)))
+    }
+
+    @Test fun `live room pause resumes by itself once page type is ignored`() {
+        val r = Rig(config)
+        r.snapshot = snap(page = PageClassification(PageKind.LIVE, 0, emptyList()))
+        r.advance(800)
+        assertEquals(RunState.AutoPaused(AutoPauseReason.LIVE_ROOM), r.state.value)
+        r.snapshot = r.snapshot.copy(ignorePageType = true)   // 用户中途打开“忽略页面类型”
+        r.advance(2400)
+        assertEquals(RunState.Running, r.state.value)
     }
 
     @Test fun `unknown page must persist for several ticks before pausing`() {

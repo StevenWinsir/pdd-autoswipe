@@ -64,7 +64,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setDwellOverride(o: com.pddhelper.autoswipe.data.DwellOverride) = AppData.updateSettings { it.copy(dwellOverride = o) }
 
-    fun setLenientPageCheck(on: Boolean) = AppData.updateSettings { it.copy(lenientPageCheck = on) }
+    fun setIgnorePageType(on: Boolean) = AppData.updateSettings { it.copy(ignorePageType = on) }
 
     fun setHideOverlayWhenRunning(on: Boolean) = AppData.updateSettings { it.copy(hideOverlayWhenRunning = on) }
 

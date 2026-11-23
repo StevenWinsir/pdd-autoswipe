@@ -76,7 +76,7 @@ data class AppSettings(
     /** 调试日志开关（第 6 轮），默认关闭。 */
     val debugLogEnabled: Boolean = false,
     /** 宽松模式：识别不出页面类型（“当前不是视频页”）时也继续滑；明确识别为支付/弹窗/搜索/商品/直播页时仍暂停。默认关闭。 */
-    val lenientPageCheck: Boolean = false,
+    val ignorePageType: Boolean = false,
     /** 自定义上滑间隔（覆盖当前方案的停留最短/最长）。 */
     val dwellOverride: DwellOverride = DwellOverride(),
     /** 页面校准（视频页识别）：学到的本机规则与历史样本。 */

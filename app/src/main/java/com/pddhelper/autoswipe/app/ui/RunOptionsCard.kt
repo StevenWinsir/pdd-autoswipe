@@ -40,7 +40,7 @@ fun RunOptionsCard(
     onSelectProfile: (String) -> Unit,
     onOverlayEnabled: (Boolean) -> Unit,
     onHideOverlayWhenRunning: (Boolean) -> Unit,
-    onLenientPageCheck: (Boolean) -> Unit,
+    onIgnorePageType: (Boolean) -> Unit,
     onDwellOverride: (DwellOverride) -> Unit,
     onStopSchedule: (StopSchedule) -> Unit,
     onOpenSettings: () -> Unit,
@@ -96,11 +96,11 @@ fun RunOptionsCard(
                 color = if (dwErr != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(settings.lenientPageCheck, onLenientPageCheck)
-                Text("  宽松模式：认不出页面类型时也继续上滑", style = MaterialTheme.typography.bodyMedium)
+                Switch(settings.ignorePageType, onIgnorePageType)
+                Text("  忽略页面类型：一律上滑", style = MaterialTheme.typography.bodyMedium)
             }
             Text(
-                "开启后，“当前不是视频页”不再暂停；但离开拼多多、灭屏、横屏、你自己操作，以及明确识别为支付/弹窗/搜索/商品/直播页时仍会暂停。",
+                "开启后不再判断页面类型：视频页、直播间、商品页、搜索页、支付页、弹窗等，一律照常上滑，不会因“直播间/不是视频页/弹窗”等暂停。仍会暂停的只有：离开拼多多、灭屏/锁屏、横屏、你自己动手操作、手势发不出去。注意：在支付页等页面也会继续上滑（只滑动、不点击任何控件）。",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (!settings.overlayEnabled) {
