@@ -56,6 +56,7 @@ fun MainScreen(
     onOverlayEnabled: (Boolean) -> Unit,
     onHideOverlayWhenRunning: (Boolean) -> Unit,
     onLenientPageCheck: (Boolean) -> Unit,
+    onDwellOverride: (com.pddhelper.autoswipe.data.DwellOverride) -> Unit,
     onStopSchedule: (StopSchedule) -> Unit,
     onOpenSettings: () -> Unit,
     onStart: () -> Unit,
@@ -93,7 +94,7 @@ fun MainScreen(
 
         RunOptionsCard(
             profiles, activeId, settings, runState,
-            onSelectProfile, onOverlayEnabled, onHideOverlayWhenRunning, onLenientPageCheck, onStopSchedule, onOpenSettings,
+            onSelectProfile, onOverlayEnabled, onHideOverlayWhenRunning, onLenientPageCheck, onDwellOverride, onStopSchedule, onOpenSettings,
         )
 
         Text("权限检查清单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

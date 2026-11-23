@@ -91,7 +91,10 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             OutlinedButton(onClick = vm::setDefault, enabled = ui.selectedId != profiles.defaultId) { Text("设为默认") }
             OutlinedButton(onClick = vm::useNow, enabled = ui.selectedId != activeId) { Text("现在使用") }
         }
-        if (readOnly) Text("内置模板只读，点“复制”得到可修改的副本。", style = MaterialTheme.typography.bodySmall)
+        if (readOnly) {
+            Text("内置模板只读。想自定义参数：点下面按钮复制出一份可修改的副本，改完点“保存”，再点“现在使用”。", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = vm::copy, modifier = Modifier.fillMaxWidth()) { Text("复制为我的方案并自定义") }
+        }
 
         ui.message?.let { m ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
@@ -168,11 +171,11 @@ private fun ParamEditor(p: ParamProfile, errors: List<ParamError>, readOnly: Boo
     Hint("一次滑动从按下到抬起的耗时。")
 
     Section("停留节奏")
-    RangeParam("停留最短～最长", "秒", DoubleRange(s.dwellMinS, s.dwellMaxS), 1.0..180.0, 0, err("dwellMinS"), on) {
+    RangeParam("停留最短～最长", "秒", DoubleRange(s.dwellMinS, s.dwellMaxS), 0.3..60.0, 1, err("dwellMinS"), on) {
         s2(s.copy(dwellMinS = it.min, dwellMaxS = it.max))
     }
-    ValueParam("停留平均值", "秒", s.dwellMeanS, 1.0..180.0, 1, err("dwellMeanS"), on) { s2(s.copy(dwellMeanS = it)) }
-    Hint("按截断对数正态分布抽样；平均值必须落在最短和最长之间。")
+    ValueParam("停留平均值", "秒", s.dwellMeanS, 0.3..60.0, 1, err("dwellMeanS"), on) { s2(s.copy(dwellMeanS = it)) }
+    Hint("每次上滑之间的间隔。按截断对数正态分布抽样；平均值必须落在最短和最长之间。滑块和输入框可互相调整；输入框可填任意精确值（如 1、2.5）。想要“每次间隔 1～3 秒”：最短 1、最长 3、平均 2，并把长停留概率设为 0。")
 
     Section("偶发行为（概率总和 ≤ 20%）")
     ValueParam("回看概率", "%", s.revisitProb, 0.0..20.0, 1, err("revisitProb", "totalProb"), on) { s2(s.copy(revisitProb = it)) }
@@ -220,6 +223,10 @@ private fun RangeParam(
         valueRange = bounds.start.toFloat()..bounds.endInclusive.toFloat(),
         enabled = enabled,
     )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NumberField("最小", value.min, decimals.coerceAtLeast(1), enabled, Modifier.weight(1f)) { onChange(DoubleRange(it, value.max)) }
+        NumberField("最大", value.max, decimals.coerceAtLeast(1), enabled, Modifier.weight(1f)) { onChange(DoubleRange(value.min, it)) }
+    }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 }
 
@@ -236,5 +243,6 @@ private fun ValueParam(
         valueRange = bounds.start.toFloat()..bounds.endInclusive.toFloat(),
         enabled = enabled,
     )
+    NumberField("数值", value, decimals.coerceAtLeast(1), enabled, Modifier.fillMaxWidth()) { onChange(it) }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 }

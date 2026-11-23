@@ -100,6 +100,7 @@ private fun MainRoute(viewModel: MainViewModel) {
         },
         onHideOverlayWhenRunning = viewModel::setHideOverlayWhenRunning,
         onLenientPageCheck = viewModel::setLenientPageCheck,
+        onDwellOverride = viewModel::setDwellOverride,
         onStopSchedule = viewModel::setStopSchedule,
         onOpenSettings = { context.startActivity(android.content.Intent(context, SettingsActivity::class.java)) },
         onStart = viewModel::startRun,

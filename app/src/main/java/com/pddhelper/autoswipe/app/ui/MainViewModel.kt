@@ -62,6 +62,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (on && permissions.value.overlayGranted) RunForegroundService.ensureRunning(getApplication())
     }
 
+    fun setDwellOverride(o: com.pddhelper.autoswipe.data.DwellOverride) = AppData.updateSettings { it.copy(dwellOverride = o) }
+
     fun setLenientPageCheck(on: Boolean) = AppData.updateSettings { it.copy(lenientPageCheck = on) }
 
     fun setHideOverlayWhenRunning(on: Boolean) = AppData.updateSettings { it.copy(hideOverlayWhenRunning = on) }

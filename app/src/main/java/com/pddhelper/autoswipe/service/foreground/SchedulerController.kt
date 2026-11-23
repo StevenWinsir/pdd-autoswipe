@@ -47,7 +47,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
@@ -106,7 +108,8 @@ object SchedulerController {
 
     private fun effectiveScheduler(profile: ParamProfile) =
         profile.scheduler.let { p ->
-            val q = if (quickTest.value) SchedulerParams.quickTest(p) else p
+            val base = com.pddhelper.autoswipe.data.DwellOverride.apply(p, AppData.settings.value.dwellOverride)
+            val q = if (quickTest.value) SchedulerParams.quickTest(base) else base
             if (fixedSeed.value) q.copy(debugSeed = FIXED_SEED) else q
         }
 
@@ -206,7 +209,7 @@ object SchedulerController {
             }
             // 运行中切换/编辑方案：下一次滑动起按新参数（drop(1) 跳过启动时的初值）
             val switcher = launch {
-                combine(AppData.profiles, AppData.activeId) { st, id -> st.find(id) ?: st.default }
+                combine(AppData.profiles, AppData.activeId, AppData.settings.map { it.dwellOverride }.distinctUntilChanged()) { st, id, _ -> st.find(id) ?: st.default }
                     .drop(1)
                     .collect { p ->
                         if (ProfileValidator.validate(p).isNotEmpty()) return@collect

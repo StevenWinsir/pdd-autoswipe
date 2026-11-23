@@ -36,6 +36,9 @@ object AppData {
     private val K_STOP = stringPreferencesKey("stop_schedule")
     private val K_DISCLAIMER = intPreferencesKey("disclaimer_version")
     private val K_DEBUG_LOG = booleanPreferencesKey("debug_log")
+    private val K_DW_ON = booleanPreferencesKey("dwell_override_on")
+    private val K_DW_MIN = floatPreferencesKey("dwell_override_min")
+    private val K_DW_MAX = floatPreferencesKey("dwell_override_max")
     private val K_LENIENT = booleanPreferencesKey("lenient_page_check")
     private val K_LEARNED = stringPreferencesKey("learned_rule")
     private val K_CAL_POS = stringPreferencesKey("calib_pos")
@@ -76,6 +79,7 @@ object AppData {
             acceptedDisclaimerVersion = prefs[K_DISCLAIMER] ?: 0,
             debugLogEnabled = prefs[K_DEBUG_LOG] ?: false,
             lenientPageCheck = prefs[K_LENIENT] ?: false,
+            dwellOverride = DwellOverride(prefs[K_DW_ON] ?: false, (prefs[K_DW_MIN] ?: 1f).toDouble(), (prefs[K_DW_MAX] ?: 3f).toDouble()),
             learnedRule = com.pddhelper.autoswipe.guard.LearnedRule.decode(prefs[K_LEARNED]),
             calibPositives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_POS]),
             calibNegatives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_NEG]),
@@ -124,6 +128,9 @@ object AppData {
             it[K_DISCLAIMER] = s.acceptedDisclaimerVersion
             it[K_DEBUG_LOG] = s.debugLogEnabled
             it[K_LENIENT] = s.lenientPageCheck
+            it[K_DW_ON] = s.dwellOverride.enabled
+            it[K_DW_MIN] = s.dwellOverride.minS.toFloat()
+            it[K_DW_MAX] = s.dwellOverride.maxS.toFloat()
             s.learnedRule?.let { r -> it[K_LEARNED] = r.encode() } ?: it.remove(K_LEARNED)
             it[K_CAL_POS] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibPositives)
             it[K_CAL_NEG] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibNegatives)
