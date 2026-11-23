@@ -53,7 +53,7 @@ private fun CalibrationScreen(onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("步骤", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text("1. 先停止运行（运行中不能校准）。", style = MaterialTheme.typography.bodyMedium)
-                Text("2. 点下面“采集：当前是视频页”，${PageCalibrator.COUNTDOWN_S} 秒倒计时内切换到拼多多的视频页，手别动。听到震动即采集完成，屏幕会弹出结果。", style = MaterialTheme.typography.bodyMedium)
+                Text("2. 点下面“采集：当前是视频页”，${PageCalibrator.COUNTDOWN_S} 秒倒计时内切换到拼多多的视频页，手别动。倒计时结束时手机会震动，之后应用最多再等 20 秒让拼多多出现在前台，采集完会弹出结果。", style = MaterialTheme.typography.bodyMedium)
                 Text("3. 建议换一个不同的视频再采一次；再到“首页/商品页/搜索页”等非视频页采集一次（用来检验，更准确）。", style = MaterialTheme.typography.bodyMedium)
                 Text("4. 回到本应用看结果，成功后点“开始”再试。", style = MaterialTheme.typography.bodyMedium)
             }
