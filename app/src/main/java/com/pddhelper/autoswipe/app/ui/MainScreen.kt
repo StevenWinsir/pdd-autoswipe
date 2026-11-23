@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -67,11 +68,16 @@ fun MainScreen(
     onOpenBattery: () -> Unit,
     onOpenAppDetails: () -> Unit,
     onOpenGestureTest: () -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenKeepAlive: () -> Unit,
+    onShowDisclaimer: () -> Unit,
+    versionName: String,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -115,11 +121,16 @@ fun MainScreen(
             onClick = onOpenBattery,
         )
 
+        Text("更多", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Button(onClick = onOpenKeepAlive, modifier = Modifier.fillMaxWidth()) { Text("后台保活引导（防被系统清理）") }
+        OutlinedButton(onClick = onOpenStats, modifier = Modifier.fillMaxWidth()) { Text("运行统计与调试日志") }
+        OutlinedButton(onClick = onShowDisclaimer, modifier = Modifier.fillMaxWidth()) { Text("使用说明与风险提示") }
         OutlinedButton(onClick = onOpenGestureTest, modifier = Modifier.fillMaxWidth()) { Text("手势测试页") }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             RestrictedSettingsGuide(onOpenAppDetails)
         }
+        Text("版本 $versionName", style = MaterialTheme.typography.bodySmall, color = Grey)
     }
 }
 

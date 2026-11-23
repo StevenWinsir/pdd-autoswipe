@@ -71,6 +71,10 @@ data class AppSettings(
     /** 悬浮球顶边位置，占屏高比例；默认靠上（边缘中上部，2.5）。 */
     val overlayYFraction: Float = 0.3f,
     val stopSchedule: StopSchedule = StopSchedule.Off,
+    /** 已确认的使用说明/风险提示版本；0 = 从未确认（第 6 轮）。 */
+    val acceptedDisclaimerVersion: Int = 0,
+    /** 调试日志开关（第 6 轮），默认关闭。 */
+    val debugLogEnabled: Boolean = false,
 )
 
 enum class OverlaySide { LEFT, RIGHT }

@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.os.SystemClock
 import com.pddhelper.autoswipe.guard.GuardConfig
 import com.pddhelper.autoswipe.guard.InterventionFilter
+import com.pddhelper.autoswipe.monitor.RunGuardian
 import com.pddhelper.autoswipe.service.foreground.SchedulerController
 import com.pddhelper.autoswipe.state.RunEvent
 import com.pddhelper.autoswipe.state.RunStateHub
@@ -24,6 +25,8 @@ class SwipeAccessibilityService : AccessibilityService() {
         instance = this
         lastEventPackage = null
         RunStateHub.dispatch(RunEvent.AccessibilityConnected)
+        // 第 6 轮：若上一次运行没有正常结束（断开/进程被杀），提醒"已重连但不会自动继续"；状态已回到空闲
+        RunGuardian.onAccessibilityConnected(this)
     }
 
     /**
@@ -60,12 +63,14 @@ class SwipeAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
         RunStateHub.dispatch(RunEvent.AccessibilityDisconnected)
+        RunGuardian.onAccessibilityLost(this) // 运行期间立即提醒，不等闹钟
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         instance = null
         RunStateHub.dispatch(RunEvent.AccessibilityDisconnected)
+        RunGuardian.onAccessibilityLost(this)
         super.onDestroy()
     }
 

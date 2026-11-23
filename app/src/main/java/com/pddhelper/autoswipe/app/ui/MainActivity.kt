@@ -4,17 +4,20 @@ import android.Manifest
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.pddhelper.autoswipe.data.StartGate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -27,7 +30,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFFE02E24))) {
+            AppTheme {
                 MainRoute(viewModel)
             }
         }
@@ -63,6 +66,18 @@ private fun MainRoute(viewModel: MainViewModel) {
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         viewModel.refresh()
         if (!granted) SettingsNavigator.openNotification(context)
+    }
+
+    // 首次启动：必须先确认使用说明与风险提示，才能进入主界面（未确认也无法开始运行，见 StartGate）
+    var showDisclaimer by rememberSaveable { mutableStateOf(false) }
+    if (!StartGate.isAccepted(settings.acceptedDisclaimerVersion)) {
+        DisclaimerScreen(onAccept = viewModel::acceptDisclaimer, onClose = {})
+        return
+    }
+    if (showDisclaimer) {
+        BackHandler { showDisclaimer = false }
+        DisclaimerScreen(onAccept = null, onClose = { showDisclaimer = false })
+        return
     }
 
     MainScreen(
@@ -101,6 +116,10 @@ private fun MainRoute(viewModel: MainViewModel) {
         },
         onOpenBattery = { SettingsNavigator.openBattery(context) },
         onOpenAppDetails = { SettingsNavigator.openAppDetails(context) },
+        onOpenStats = { context.startActivity(android.content.Intent(context, StatsActivity::class.java)) },
+        onOpenKeepAlive = { context.startActivity(android.content.Intent(context, KeepAliveActivity::class.java)) },
+        onShowDisclaimer = { showDisclaimer = true },
+        versionName = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "" },
         onOpenGestureTest = { context.startActivity(android.content.Intent(context, GestureTestActivity::class.java)) },
     )
 }

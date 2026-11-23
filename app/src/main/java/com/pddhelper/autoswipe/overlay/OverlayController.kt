@@ -164,7 +164,7 @@ class OverlayController(
         ball = TextView(ctx).apply {
             text = "滑"
             setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, spPx(16f))
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -187,7 +187,7 @@ class OverlayController(
         val buttons = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             listOf(btnStart, btnPause, btnStop).forEach {
-                addView(it, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(4) })
+                addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
             }
         }
         panel = LinearLayout(ctx).apply {
@@ -208,17 +208,21 @@ class OverlayController(
         }
     }
 
+    /** sp → px，但字体放大系数最多按 1.3 计：悬浮窗尺寸固定且要避开手势区，系统字体特别大时不让它撑满屏幕。 */
+    private fun spPx(sp: Float): Float =
+        sp * minOf(ctx.resources.configuration.fontScale, 1.3f) * ctx.resources.displayMetrics.density
+
     private fun label(bold: Boolean = false) = TextView(ctx).apply {
         setTextColor(0xFFFFFFFF.toInt())
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (bold) 15f else 12f)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, spPx(if (bold) 15f else 12f))
         if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
         setPadding(0, dp(1), 0, dp(1))
     }
 
     private fun button(text: String, onClick: () -> Unit) = Button(ctx).apply {
         this.text = text
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        minWidth = 0; minHeight = 0
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, spPx(13f))
+        minWidth = 0; minHeight = dp(36)
         setPadding(0, 0, 0, 0)
         isAllCaps = false
         setOnClickListener { onClick(); scheduleCollapse() }

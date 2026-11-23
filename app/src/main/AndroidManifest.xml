@@ -34,6 +34,14 @@
             android:exported="false" />
 
         <activity
+            android:name=".app.ui.StatsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".app.ui.KeepAliveActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".app.ui.GestureTestActivity"
             android:exported="false" />
 
@@ -58,5 +66,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="在用户开启的自动浏览任务运行期间保持常驻通知与控制入口" />
         </service>
+
+        <!-- 断线守护闹钟的接收器：不导出，仅接收本应用自己设置的闹钟 -->
+        <receiver
+            android:name=".monitor.WatchdogReceiver"
+            android:exported="false" />
     </application>
 </manifest>

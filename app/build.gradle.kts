@@ -1,7 +1,27 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// 版本号规范：主.次.补丁；versionCode = 主*10000 + 次*100 + 补丁（1.0.0 → 10000），只增不减。
+val verMajor = 1
+val verMinor = 0
+val verPatch = 0
+
+// 正式签名：从环境变量（CI）或根目录 keystore.properties（本地，已 .gitignore）读取。
+// 两处都没有时 release 产出未签名 APK（CI 的 PR 构建、没有密钥的贡献者）；密钥永远不进仓库。
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signingValue(env: String, key: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() } ?: keystoreProps.getProperty(key)?.takeIf { it.isNotBlank() }
+val releaseStoreFile = signingValue("PDD_KEYSTORE_FILE", "storeFile")?.let { rootProject.file(it).takeIf { f -> f.exists() } ?: file(it) }
+val hasReleaseKey = releaseStoreFile?.exists() == true &&
+    signingValue("PDD_KEYSTORE_PASSWORD", "storePassword") != null &&
+    signingValue("PDD_KEY_ALIAS", "keyAlias") != null
 
 android {
     namespace = "com.pddhelper.autoswipe"
@@ -11,20 +31,42 @@ android {
         applicationId = "com.pddhelper.autoswipe"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = verMajor * 10000 + verMinor * 100 + verPatch
+        versionName = "$verMajor.$verMinor.$verPatch"
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = signingValue("PDD_KEYSTORE_PASSWORD", "storePassword")
+                keyAlias = signingValue("PDD_KEY_ALIAS", "keyAlias")
+                keyPassword = signingValue("PDD_KEY_PASSWORD", "keyPassword") ?: signingValue("PDD_KEYSTORE_PASSWORD", "storePassword")
+                // v2 + v3：Android 7+ 的完整性校验与密钥轮换；minSdk 26，不需要 v1
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
     }
 
     buildTypes {
         release {
-            // R8 混淆与资源压缩；正式签名在第 6 轮配置
+            // R8 混淆与资源压缩；有密钥时自动签名（见上）
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
+    }
+
+    // 不在 APK 里嵌入依赖元数据签名块：产物可复现，也少一个安装器不认识的块
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     compileOptions {
