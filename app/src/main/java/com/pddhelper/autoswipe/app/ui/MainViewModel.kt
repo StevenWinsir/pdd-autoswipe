@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import com.pddhelper.autoswipe.data.AppData
 import com.pddhelper.autoswipe.data.AppSettings
 import com.pddhelper.autoswipe.data.ProfilesState
+import com.pddhelper.autoswipe.data.Disclaimer
+import com.pddhelper.autoswipe.data.StartGate
 import com.pddhelper.autoswipe.data.StopSchedule
 import com.pddhelper.autoswipe.engine.scheduler.SchedulerStats
 import com.pddhelper.autoswipe.service.foreground.RunForegroundService
@@ -65,10 +67,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 界面进入前台时：若悬浮球已开启且有权限，确保服务在（重启 App 后悬浮球回来）。 */
     fun ensureServiceIfNeeded() {
-        if (AppData.settings.value.overlayEnabled && checker.snapshot().overlayGranted) {
+        if (StartGate.blockReason(AppData.settings.value) == null && AppData.settings.value.overlayEnabled && checker.snapshot().overlayGranted) {
             RunForegroundService.ensureRunning(getApplication())
         }
     }
+
+    fun acceptDisclaimer() = AppData.updateSettings { it.copy(acceptedDisclaimerVersion = Disclaimer.VERSION) }
 
     fun refresh() {
         _permissions.value = checker.snapshot()

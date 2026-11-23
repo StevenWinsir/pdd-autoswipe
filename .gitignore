@@ -5,3 +5,6 @@ local.properties
 .idea/
 *.jks
 *.keystore
+keystore.properties
+*.p12
+release-out/

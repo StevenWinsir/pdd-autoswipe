@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统深色模式：窗口背景/状态栏等跟随深色，Compose 内容由 AppTheme 处理 -->
+    <style name="Theme.PddAutoSwipe" parent="android:Theme.Material.NoActionBar" />
+</resources>

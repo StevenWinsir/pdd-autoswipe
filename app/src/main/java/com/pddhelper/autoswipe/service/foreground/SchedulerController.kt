@@ -2,7 +2,10 @@ package com.pddhelper.autoswipe.service.foreground
 
 import android.os.SystemClock
 import android.util.Log
+import com.pddhelper.autoswipe.PddApp
 import com.pddhelper.autoswipe.data.AppData
+import com.pddhelper.autoswipe.data.DebugLog
+import com.pddhelper.autoswipe.data.StartGate
 import com.pddhelper.autoswipe.data.ParamProfile
 import com.pddhelper.autoswipe.data.ProfileValidator
 import com.pddhelper.autoswipe.data.StopSchedule
@@ -26,6 +29,12 @@ import com.pddhelper.autoswipe.service.accessibility.AccessibilityGuardEnvironme
 import com.pddhelper.autoswipe.service.accessibility.AccessibilitySwipeActuator
 import com.pddhelper.autoswipe.service.accessibility.SwipeAccessibilityService
 import com.pddhelper.autoswipe.service.accessibility.VibrateAlert
+import com.pddhelper.autoswipe.monitor.RunGuardian
+import com.pddhelper.autoswipe.stats.EndCause
+import com.pddhelper.autoswipe.stats.SessionRecord
+import com.pddhelper.autoswipe.stats.SessionRepository
+import com.pddhelper.autoswipe.stats.SessionTracker
+import com.pddhelper.autoswipe.state.FaultReason
 import com.pddhelper.autoswipe.state.RunEvent
 import com.pddhelper.autoswipe.state.RunState
 import com.pddhelper.autoswipe.state.RunStateHub
@@ -100,6 +109,7 @@ object SchedulerController {
     /** 用当前方案和设置开始（主界面、悬浮窗共用）。@return null = 已开始；否则为不能开始的原因。 */
     @Synchronized
     fun startWithActiveProfile(): String? {
+        StartGate.blockReason(AppData.settings.value)?.let { return it }
         val profile = AppData.activeProfile
         val errors = ProfileValidator.validate(profile)
         if (errors.isNotEmpty()) return "方案“${profile.name}”参数有误：${errors.first().message}"
@@ -124,6 +134,14 @@ object SchedulerController {
 
         _stopCause.value = null
         _profileName.value = profileName
+        // 第 6 轮：统计 + 断线守护 + 调试日志
+        val startedWall = System.currentTimeMillis()
+        val tracker = SessionTracker(startedWall, profileName)
+        val tag = SessionRecord.tagOf(startedWall)
+        val appCtx = PddApp.instance
+        RunGuardian.arm(appCtx)
+        DebugLog.purgeOld()
+        DebugLog.write("[RUN $tag] START profile=$profileName")
         val seed = params.debugSeed
         val random = if (seed != null) RandomSource.withSeed(seed) else RandomSource.create()
         // 悬浮窗所在区域是手势禁区：生成的路径不会经过悬浮球（2.5）
@@ -145,10 +163,16 @@ object SchedulerController {
             params = params,
             random = random,
             clock = clock,
-            actuator = AccessibilitySwipeActuator(planner, gate = guard::preSwipeCheck),
+            actuator = AccessibilitySwipeActuator(
+                planner, gate = guard::preSwipeCheck,
+                planLog = { DebugLog.write("[RUN $tag] $it") },
+            ),
             state = RunStateHub.state,
             dispatch = RunStateHub::dispatch,
-            log = { Log.d(TAG, "[${name()}] $it") },
+            log = {
+                Log.d(TAG, "[${name()}] $it")
+                DebugLog.write("[RUN $tag][${name()}] $it")
+            },
         )
         _stats.value = SchedulerStats()
         runStartedAtMs = clock.nowMs()
@@ -157,6 +181,18 @@ object SchedulerController {
             val countdown = launch { scheduler.nextSwipeAtMs.collect { _nextSwipeAtMs.value = it } }
             val guardJob = launch { guard.run() }
             val timer = launch { runStopTimer(stopSchedule) }
+            // 统计：状态变化累计暂停次数/原因；每 30 秒落盘一次，进程被杀也留有记录（重启后记为"被系统终止"）
+            val recorder = launch {
+                launch {
+                    RunStateHub.state.collect { st ->
+                        if (tracker.onState(st) && st is RunState.AutoPaused) DebugLog.write("[RUN $tag] pause AUTO reason=${st.reason}")
+                    }
+                }
+                while (true) {
+                    SessionRepository.upsert(tracker.snapshot(scheduler.stats.value, System.currentTimeMillis(), EndCause.RUNNING))
+                    delay(30_000)
+                }
+            }
             // 运行中切换/编辑方案：下一次滑动起按新参数（drop(1) 跳过启动时的初值）
             val switcher = launch {
                 combine(AppData.profiles, AppData.activeId) { st, id -> st.find(id) ?: st.default }
@@ -172,16 +208,41 @@ object SchedulerController {
             try {
                 scheduler.run()
             } finally {
-                guardJob.cancel(); timer.cancel(); switcher.cancel(); countdown.cancel()
+                guardJob.cancel(); timer.cancel(); switcher.cancel(); countdown.cancel(); recorder.cancel()
                 if (this@SchedulerController.guard === guard) this@SchedulerController.guard = null
                 forward.cancel()
                 _stats.value = scheduler.stats.value
                 _nextSwipeAtMs.value = null
                 // 没有人标记原因而状态已是"已停止" = 调度器自己到了总运行上限
                 if (RunStateHub.state.value == RunState.Stopped && _stopCause.value == null) _stopCause.value = StopCause.LIMIT
+                finishRecord(tracker, tag, scheduler.stats.value, appCtx)
             }
         }
         return null
+    }
+
+    /** 运行结束：落盘最终统计、写 END 日志行（计数与统计页一致，供抽查）、结束断线守护。 */
+    private fun finishRecord(tracker: SessionTracker, tag: String, stats: SchedulerStats, ctx: android.content.Context) {
+        val st = RunStateHub.state.value
+        val cause = when {
+            st == RunState.Stopped -> when (_stopCause.value) {
+                StopCause.TIMER -> EndCause.TIMER
+                StopCause.LIMIT -> EndCause.LIMIT
+                else -> EndCause.USER
+            }
+            st is RunState.Error -> EndCause.FAULT
+            else -> EndCause.USER
+        }
+        val rec = tracker.snapshot(stats, System.currentTimeMillis(), cause)
+        SessionRepository.upsert(rec)
+        DebugLog.write(
+            "[RUN $tag] END cause=${cause.name} swipes=${rec.swipes} revisits=${rec.revisits} longDwells=${rec.longDwells} " +
+                "shortSwipes=${rec.shortSwipes} autoPauses=${rec.autoPauses} manualPauses=${rec.manualPauses} " +
+                "gestureCancels=${rec.gestureCancels} rests=${rec.rests} durationMs=${rec.durationMs}",
+        )
+        // 无障碍断开导致的中断：保持守护，进程被杀后闹钟仍会提醒；其他结束一律解除
+        val keep = st is RunState.Error && st.reason == FaultReason.ACCESSIBILITY_DISCONNECTED
+        if (!keep) RunGuardian.disarm(ctx)
     }
 
     /**

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,8 @@ object AppData {
     private val K_SIDE = stringPreferencesKey("overlay_side")
     private val K_Y = floatPreferencesKey("overlay_y")
     private val K_STOP = stringPreferencesKey("stop_schedule")
+    private val K_DISCLAIMER = intPreferencesKey("disclaimer_version")
+    private val K_DEBUG_LOG = booleanPreferencesKey("debug_log")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null
@@ -66,7 +69,10 @@ object AppData {
             overlaySide = runCatching { OverlaySide.valueOf(prefs[K_SIDE] ?: "") }.getOrDefault(OverlaySide.RIGHT),
             overlayYFraction = (prefs[K_Y] ?: 0.3f).coerceIn(0f, 1f),
             stopSchedule = StopSchedule.decode(prefs[K_STOP]),
+            acceptedDisclaimerVersion = prefs[K_DISCLAIMER] ?: 0,
+            debugLogEnabled = prefs[K_DEBUG_LOG] ?: false,
         )
+        DebugLog.enabled = _settings.value.debugLogEnabled
     }
 
     fun newId(): String = "u_" + UUID.randomUUID().toString().take(8)
@@ -93,12 +99,15 @@ object AppData {
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val s = transform(_settings.value)
         _settings.value = s
+        DebugLog.enabled = s.debugLogEnabled
         persist {
             it[K_OVERLAY_ON] = s.overlayEnabled
             it[K_HIDE_RUN] = s.hideOverlayWhenRunning
             it[K_SIDE] = s.overlaySide.name
             it[K_Y] = s.overlayYFraction
             it[K_STOP] = StopSchedule.encode(s.stopSchedule)
+            it[K_DISCLAIMER] = s.acceptedDisclaimerVersion
+            it[K_DEBUG_LOG] = s.debugLogEnabled
         }
     }
 
