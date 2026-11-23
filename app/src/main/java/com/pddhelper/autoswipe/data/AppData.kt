@@ -78,7 +78,7 @@ object AppData {
             stopSchedule = StopSchedule.decode(prefs[K_STOP]),
             acceptedDisclaimerVersion = prefs[K_DISCLAIMER] ?: 0,
             debugLogEnabled = prefs[K_DEBUG_LOG] ?: false,
-            lenientPageCheck = prefs[K_LENIENT] ?: false,
+            ignorePageType = prefs[K_LENIENT] ?: false,
             dwellOverride = DwellOverride(prefs[K_DW_ON] ?: false, (prefs[K_DW_MIN] ?: 1f).toDouble(), (prefs[K_DW_MAX] ?: 3f).toDouble()),
             learnedRule = com.pddhelper.autoswipe.guard.LearnedRule.decode(prefs[K_LEARNED]),
             calibPositives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_POS]),
@@ -127,7 +127,7 @@ object AppData {
             it[K_STOP] = StopSchedule.encode(s.stopSchedule)
             it[K_DISCLAIMER] = s.acceptedDisclaimerVersion
             it[K_DEBUG_LOG] = s.debugLogEnabled
-            it[K_LENIENT] = s.lenientPageCheck
+            it[K_LENIENT] = s.ignorePageType
             it[K_DW_ON] = s.dwellOverride.enabled
             it[K_DW_MIN] = s.dwellOverride.minS.toFloat()
             it[K_DW_MAX] = s.dwellOverride.maxS.toFloat()

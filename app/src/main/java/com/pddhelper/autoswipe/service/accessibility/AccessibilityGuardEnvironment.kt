@@ -31,6 +31,7 @@ class AccessibilityGuardEnvironment(
         val locked = keyguard?.isKeyguardLocked ?: true
         val landscape = service.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+        val ignorePageType = AppData.settings.value.ignorePageType
         var pkg: String? = null
         var page: com.pddhelper.autoswipe.guard.PageClassification? = null
         if (screenOn && !locked) {
@@ -40,7 +41,8 @@ class AccessibilityGuardEnvironment(
                     val rootPkg = root.packageName?.toString()
                     val eventPkg = SwipeAccessibilityService.lastEventPackage
                     pkg = if (eventPkg == null || eventPkg == rootPkg) rootPkg else null
-                    if (pkg == config.targetPackage && !landscape) {
+                    // 忽略页面类型时连节点树都不遍历：省电，也彻底避开页面识别的误判
+                    if (pkg == config.targetPackage && !landscape && !ignorePageType) {
                         val rules = config.pageRules.copy(learned = AppData.settings.value.learnedRule)
                         page = PageClassifier.classify(NodeCapture.toLite(root), rules)
                     }
@@ -49,6 +51,6 @@ class AccessibilityGuardEnvironment(
                 }
             }
         }
-        return GuardSnapshot(screenOn, locked, landscape, pkg, page, AppData.settings.value.lenientPageCheck)
+        return GuardSnapshot(screenOn, locked, landscape, pkg, page, ignorePageType)
     }
 }
