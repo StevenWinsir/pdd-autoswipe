@@ -70,6 +70,7 @@ fun MainScreen(
     onOpenGestureTest: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenKeepAlive: () -> Unit,
+    onOpenCalibration: () -> Unit,
     onShowDisclaimer: () -> Unit,
     versionName: String,
 ) {
@@ -84,7 +85,7 @@ fun MainScreen(
     ) {
         Text("拼多多上滑助手", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
-        StatusCard(runState, permissions)
+        StatusCard(runState, permissions, onOpenCalibration)
 
         RunControlCard(runState, stats, quickTest, fixedSeed, runMessage, onStart, onStop, onPause, onResume, onQuickTest, onFixedSeed)
 
@@ -122,6 +123,7 @@ fun MainScreen(
         )
 
         Text("更多", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Button(onClick = onOpenCalibration, modifier = Modifier.fillMaxWidth()) { Text("页面校准（视频页被误判时用）") }
         Button(onClick = onOpenKeepAlive, modifier = Modifier.fillMaxWidth()) { Text("后台保活引导（防被系统清理）") }
         OutlinedButton(onClick = onOpenStats, modifier = Modifier.fillMaxWidth()) { Text("运行统计与调试日志") }
         OutlinedButton(onClick = onShowDisclaimer, modifier = Modifier.fillMaxWidth()) { Text("使用说明与风险提示") }
@@ -183,7 +185,7 @@ private fun RunControlCard(
 }
 
 @Composable
-private fun StatusCard(runState: RunState, permissions: PermissionSnapshot) {
+private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, onOpenCalibration: () -> Unit) {
     val color = when (runState) {
         is RunState.Error -> Red
         RunState.Idle -> Green
@@ -200,6 +202,10 @@ private fun StatusCard(runState: RunState, permissions: PermissionSnapshot) {
                 Text(runState.displayText(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 if (runState is RunState.Error && !permissions.accessibilityEnabled) {
                     Text("请先在下方开启无障碍服务", style = MaterialTheme.typography.bodySmall)
+                }
+                if (runState is RunState.AutoPaused && runState.reason == com.pddhelper.autoswipe.state.AutoPauseReason.NOT_VIDEO_PAGE) {
+                    Text("如果当前确实是视频页，请先停止运行，再点下方“页面校准”让应用学习。", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = onOpenCalibration) { Text("去校准") }
                 }
             }
         }

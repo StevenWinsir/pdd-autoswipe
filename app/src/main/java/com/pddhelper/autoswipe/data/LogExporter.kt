@@ -20,8 +20,12 @@ object LogExporter {
     fun export(context: Context): Result {
         val body = DebugLog.readAll()
         if (body.isBlank()) return Result(false, "没有可导出的日志。请先打开“记录调试日志”并运行一段时间。")
-        val name = "autoswipe-log-" + DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now()) + ".txt"
-        val text = header(context) + body
+        return exportText(context, "autoswipe-log", header(context) + body)
+    }
+
+    /** 通用：把文本导出为“下载”目录里的 <prefix>-时间.txt。 */
+    fun exportText(context: Context, prefix: String, text: String): Result {
+        val name = prefix + "-" + DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now()) + ".txt"
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {

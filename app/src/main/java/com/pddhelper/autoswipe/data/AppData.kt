@@ -36,6 +36,9 @@ object AppData {
     private val K_STOP = stringPreferencesKey("stop_schedule")
     private val K_DISCLAIMER = intPreferencesKey("disclaimer_version")
     private val K_DEBUG_LOG = booleanPreferencesKey("debug_log")
+    private val K_LEARNED = stringPreferencesKey("learned_rule")
+    private val K_CAL_POS = stringPreferencesKey("calib_pos")
+    private val K_CAL_NEG = stringPreferencesKey("calib_neg")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null
@@ -71,6 +74,9 @@ object AppData {
             stopSchedule = StopSchedule.decode(prefs[K_STOP]),
             acceptedDisclaimerVersion = prefs[K_DISCLAIMER] ?: 0,
             debugLogEnabled = prefs[K_DEBUG_LOG] ?: false,
+            learnedRule = com.pddhelper.autoswipe.guard.LearnedRule.decode(prefs[K_LEARNED]),
+            calibPositives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_POS]),
+            calibNegatives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_NEG]),
         )
         DebugLog.enabled = _settings.value.debugLogEnabled
     }
@@ -108,6 +114,9 @@ object AppData {
             it[K_STOP] = StopSchedule.encode(s.stopSchedule)
             it[K_DISCLAIMER] = s.acceptedDisclaimerVersion
             it[K_DEBUG_LOG] = s.debugLogEnabled
+            s.learnedRule?.let { r -> it[K_LEARNED] = r.encode() } ?: it.remove(K_LEARNED)
+            it[K_CAL_POS] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibPositives)
+            it[K_CAL_NEG] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibNegatives)
         }
     }
 
