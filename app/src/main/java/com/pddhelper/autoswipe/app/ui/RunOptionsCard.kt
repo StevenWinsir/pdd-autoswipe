@@ -39,6 +39,7 @@ fun RunOptionsCard(
     onSelectProfile: (String) -> Unit,
     onOverlayEnabled: (Boolean) -> Unit,
     onHideOverlayWhenRunning: (Boolean) -> Unit,
+    onLenientPageCheck: (Boolean) -> Unit,
     onStopSchedule: (StopSchedule) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -74,6 +75,14 @@ fun RunOptionsCard(
                 Switch(settings.hideOverlayWhenRunning, onHideOverlayWhenRunning, enabled = settings.overlayEnabled)
                 Text("  运行时隐藏悬浮球（只保留通知栏控制）", style = MaterialTheme.typography.bodySmall)
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(settings.lenientPageCheck, onLenientPageCheck)
+                Text("  宽松模式：认不出页面类型时也继续上滑", style = MaterialTheme.typography.bodyMedium)
+            }
+            Text(
+                "开启后，“当前不是视频页”不再暂停；但离开拼多多、灭屏、横屏、你自己操作，以及明确识别为支付/弹窗/搜索/商品/直播页时仍会暂停。",
+                style = MaterialTheme.typography.bodySmall,
+            )
             if (!settings.overlayEnabled) {
                 Text(
                     "悬浮窗已关闭：运行期间屏幕可能熄灭（屏幕熄灭后会自动暂停）。",

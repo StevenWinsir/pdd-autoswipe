@@ -40,6 +40,7 @@ class GuardController(
     private var holdUntilMs = Long.MIN_VALUE
     private var okStreak = 0
     private var prevHoldPause = false
+    private var unknownStreak = 0
 
     /** 循环到状态不再属于本次运行（停止/空闲/异常）为止。 */
     suspend fun run() {
@@ -100,9 +101,16 @@ class GuardController(
         when (val verdict = GuardEvaluator.evaluate(env.capture(), config)) {
             is GuardVerdict.Pause -> {
                 okStreak = 0
+                // “页面未识别”常是翻页动画/加载瞬间的一次性采样，连续几次都认不出才暂停（其他原因仍立即暂停）
+                if (verdict.reason == AutoPauseReason.NOT_VIDEO_PAGE && s == RunState.Running) {
+                    if (++unknownStreak < UNKNOWN_DEBOUNCE_TICKS) return
+                } else {
+                    unknownStreak = 0
+                }
                 pauseFor(verdict.reason)
             }
             GuardVerdict.Ok -> {
+                unknownStreak = 0
                 if (paused == null || paused.reason == AutoPauseReason.GESTURE_UNAVAILABLE) return
                 if (clock.nowMs() < holdUntilMs) { okStreak = 0; return }
                 if (++okStreak >= config.resumeStableTicks) {
@@ -129,5 +137,6 @@ class GuardController(
 
     private companion object {
         val HOLD_REASONS = setOf(AutoPauseReason.USER_TOUCH, AutoPauseReason.GESTURE_CANCELLED)
+        const val UNKNOWN_DEBOUNCE_TICKS = 3
     }
 }

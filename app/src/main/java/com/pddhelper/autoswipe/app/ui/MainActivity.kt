@@ -99,6 +99,7 @@ private fun MainRoute(viewModel: MainViewModel) {
             if (on && !permissions.overlayGranted) SettingsNavigator.openOverlay(context)
         },
         onHideOverlayWhenRunning = viewModel::setHideOverlayWhenRunning,
+        onLenientPageCheck = viewModel::setLenientPageCheck,
         onStopSchedule = viewModel::setStopSchedule,
         onOpenSettings = { context.startActivity(android.content.Intent(context, SettingsActivity::class.java)) },
         onStart = viewModel::startRun,

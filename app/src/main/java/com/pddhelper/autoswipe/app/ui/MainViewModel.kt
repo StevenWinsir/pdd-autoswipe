@@ -62,6 +62,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (on && permissions.value.overlayGranted) RunForegroundService.ensureRunning(getApplication())
     }
 
+    fun setLenientPageCheck(on: Boolean) = AppData.updateSettings { it.copy(lenientPageCheck = on) }
+
     fun setHideOverlayWhenRunning(on: Boolean) = AppData.updateSettings { it.copy(hideOverlayWhenRunning = on) }
 
     fun setStopSchedule(s: StopSchedule) = AppData.updateSettings { it.copy(stopSchedule = s) }

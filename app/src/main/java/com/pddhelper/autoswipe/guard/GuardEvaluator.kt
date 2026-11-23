@@ -27,6 +27,8 @@ data class GuardSnapshot(
     val foregroundPackage: String?,
     /** 仅在前台是目标 App 且竖屏时才会采样页面。 */
     val page: PageClassification?,
+    /** 宽松模式（用户设置）：页面类型“未识别”时不暂停。 */
+    val lenientUnknown: Boolean = false,
 )
 
 sealed interface GuardVerdict {
@@ -42,7 +44,9 @@ object GuardEvaluator {
         s.landscape -> GuardVerdict.Pause(AutoPauseReason.LANDSCAPE)
         else -> {
             val kind = s.page?.kind ?: PageKind.UNKNOWN
-            kind.pauseReason?.let { GuardVerdict.Pause(it) } ?: GuardVerdict.Ok
+            // 宽松模式只放过“认不出来”（UNKNOWN）；明确识别为支付/弹窗/搜索/商品/直播的仍然暂停
+            if (kind == PageKind.UNKNOWN && s.lenientUnknown) GuardVerdict.Ok
+            else kind.pauseReason?.let { GuardVerdict.Pause(it) } ?: GuardVerdict.Ok
         }
     }
 

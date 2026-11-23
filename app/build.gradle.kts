@@ -8,7 +8,7 @@ plugins {
 // 版本号规范：主.次.补丁；versionCode = 主*10000 + 次*100 + 补丁（1.0.0 → 10000），只增不减。
 val verMajor = 1
 val verMinor = 0
-val verPatch = 4
+val verPatch = 5
 
 // 正式签名：从环境变量（CI）或根目录 keystore.properties（本地，已 .gitignore）读取。
 // 两处都没有时 release 产出未签名 APK（CI 的 PR 构建、没有密钥的贡献者）；密钥永远不进仓库。
