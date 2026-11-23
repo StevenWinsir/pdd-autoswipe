@@ -27,6 +27,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val runState: StateFlow<RunState> = RunStateHub.state
 
     val schedulerStats: StateFlow<SchedulerStats> = SchedulerController.stats
+    val gestureIssue: StateFlow<String?> = SchedulerController.gestureIssue
 
     val profiles: StateFlow<ProfilesState> = AppData.profiles
     val activeId: StateFlow<String> = AppData.activeId

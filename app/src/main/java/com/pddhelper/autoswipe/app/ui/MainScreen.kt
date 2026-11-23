@@ -45,6 +45,7 @@ fun MainScreen(
     permissions: PermissionSnapshot,
     runState: RunState,
     stats: SchedulerStats,
+    gestureIssue: String?,
     quickTest: Boolean,
     fixedSeed: Boolean,
     runMessage: String?,
@@ -85,7 +86,7 @@ fun MainScreen(
     ) {
         Text("拼多多上滑助手", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
-        StatusCard(runState, permissions, onOpenCalibration)
+        StatusCard(runState, permissions, gestureIssue, onOpenCalibration)
 
         RunControlCard(runState, stats, quickTest, fixedSeed, runMessage, onStart, onStop, onPause, onResume, onQuickTest, onFixedSeed)
 
@@ -185,7 +186,7 @@ private fun RunControlCard(
 }
 
 @Composable
-private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, onOpenCalibration: () -> Unit) {
+private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, gestureIssue: String?, onOpenCalibration: () -> Unit) {
     val color = when (runState) {
         is RunState.Error -> Red
         RunState.Idle -> Green
@@ -202,6 +203,9 @@ private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, onOp
                 Text(runState.displayText(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 if (runState is RunState.Error && !permissions.accessibilityEnabled) {
                     Text("请先在下方开启无障碍服务", style = MaterialTheme.typography.bodySmall)
+                }
+                if (runState is RunState.AutoPaused && runState.reason == com.pddhelper.autoswipe.state.AutoPauseReason.GESTURE_UNAVAILABLE) {
+                    Text("原因：${gestureIssue ?: "未记录（请再试一次）"}", style = MaterialTheme.typography.bodySmall)
                 }
                 if (runState is RunState.AutoPaused && runState.reason == com.pddhelper.autoswipe.state.AutoPauseReason.NOT_VIDEO_PAGE) {
                     Text("如果当前确实是视频页，请先停止运行，再点下方“页面校准”让应用学习。", style = MaterialTheme.typography.bodySmall)

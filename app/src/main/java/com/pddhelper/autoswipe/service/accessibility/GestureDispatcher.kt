@@ -34,12 +34,18 @@ class GestureDispatcher(private val service: AccessibilityService) {
     var lastFinishedAtMs: Long? = null
         private set
 
-    suspend fun dispatch(plan: SwipePlan): GestureResult {
+    /** 最近一次被系统拒绝（dispatchGesture 返回 false 或抛异常）的原因，用于诊断。 */
+    @Volatile
+    var lastRejectDetail: String? = null
+        private set
+
+    /** @param singleStroke true = 整条路径作为一个描边一次性分发（部分系统拒绝"续接描边"时的退路；变速会退化为匀速）。 */
+    suspend fun dispatch(plan: SwipePlan, singleStroke: Boolean = false): GestureResult {
         if (!busy.compareAndSet(false, true)) {
             return GestureResult.BUSY.also(GestureStats::record)
         }
         val result = try {
-            withContext(NonCancellable) { runChain(plan) }
+            withContext(NonCancellable) { if (singleStroke) runSingle(plan) else runChain(plan) }
         } finally {
             lastFinishedAtMs = android.os.SystemClock.elapsedRealtime()
             busy.set(false)
@@ -51,14 +57,29 @@ class GestureDispatcher(private val service: AccessibilityService) {
         return result
     }
 
+    private suspend fun runSingle(plan: SwipePlan): GestureResult {
+        val pts = plan.allPoints
+        val path = Path().apply {
+            moveTo(pts.first().x, pts.first().y)
+            for (p in pts.drop(1)) lineTo(p.x, p.y)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, plan.totalDurationMs.toLong())
+        return dispatchOne(GestureDescription.Builder().addStroke(stroke).build())
+    }
+
     private suspend fun runChain(plan: SwipePlan): GestureResult {
         var previous: GestureDescription.StrokeDescription? = null
         val last = plan.segments.lastIndex
         for ((i, seg) in plan.segments.withIndex()) {
             val path = seg.toPath()
             val willContinue = i != last
-            val stroke = previous?.continueStroke(path, 0, seg.durationMs.toLong(), willContinue)
-                ?: GestureDescription.StrokeDescription(path, 0, seg.durationMs.toLong(), willContinue)
+            val stroke = try {
+                previous?.continueStroke(path, 0, seg.durationMs.toLong(), willContinue)
+                    ?: GestureDescription.StrokeDescription(path, 0, seg.durationMs.toLong(), willContinue)
+            } catch (e: RuntimeException) {
+                lastRejectDetail = "构造描边失败 ${e.javaClass.simpleName}: ${e.message}"
+                return GestureResult.REJECTED
+            }
             previous = stroke
             val r = dispatchOne(GestureDescription.Builder().addStroke(stroke).build())
             if (r != GestureResult.COMPLETED) return r
@@ -77,12 +98,17 @@ class GestureDispatcher(private val service: AccessibilityService) {
                     if (cont.isActive) cont.resume(GestureResult.CANCELLED)
                 }
             }
+            var detail: String? = null
             val accepted = try {
-                service.dispatchGesture(desc, callback, null)
-            } catch (_: RuntimeException) {
+                service.dispatchGesture(desc, callback, null).also { if (!it) detail = "dispatchGesture 返回 false" }
+            } catch (e: RuntimeException) {
+                detail = "${e.javaClass.simpleName}: ${e.message}"
                 false
             }
-            if (!accepted && cont.isActive) cont.resume(GestureResult.REJECTED)
+            if (!accepted && cont.isActive) {
+                lastRejectDetail = detail
+                cont.resume(GestureResult.REJECTED)
+            }
         }
 
     private fun StrokeSegment.toPath(): Path = Path().apply {

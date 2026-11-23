@@ -52,4 +52,8 @@ object ScreenAreaResolver {
             Rect(0, 0, size.x, size.y)
         }
     }
+
+    /** 失败诊断：可用区域与活动应用窗口边界（只有数字，不含内容）。 */
+    fun describe(service: AccessibilityService): String =
+        "usable=${usableDisplayRect(service)?.toShortString() ?: "null"} activeApp=${activeAppWindowBounds(service)?.toShortString() ?: "null"}"
 }

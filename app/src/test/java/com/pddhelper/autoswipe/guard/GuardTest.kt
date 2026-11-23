@@ -220,4 +220,16 @@ class GuardTest {
         assertEquals(RunState.Resting, r.state.value)
         assertNull(StateMachine.reduce(RunState.ManualPaused, RunEvent.AutoResume))
     }
+
+    @Test fun `gate inside hold period really pauses instead of silently refusing`() {
+        val r = Rig(config)
+        r.guard.onUserIntervention()                 // 运行中 → 自动暂停(用户操作)，进入介入暂停期
+        assertEquals(RunState.AutoPaused(AutoPauseReason.USER_TOUCH), r.state.value)
+        r.dispatch(RunEvent.ManualPause)
+        r.dispatch(RunEvent.ManualResume)            // 用户在暂停期内手动点了"继续"
+        assertEquals(RunState.Running, r.state.value)
+        // 之前：返回 false 但状态仍是"运行中" → 调度器把它记成"无法执行手势"（且不会自动恢复）
+        assertFalse(r.guard.preSwipeCheck())
+        assertEquals(RunState.AutoPaused(AutoPauseReason.USER_TOUCH), r.state.value)
+    }
 }

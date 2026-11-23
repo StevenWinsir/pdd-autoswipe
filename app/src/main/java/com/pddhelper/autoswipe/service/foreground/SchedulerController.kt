@@ -90,6 +90,10 @@ object SchedulerController {
     /** 下一次滑动的预计时刻（单调时钟）；null = 当前没有倒计时。 */
     val nextSwipeAtMs: StateFlow<Long?> = _nextSwipeAtMs.asStateFlow()
 
+    private val _gestureIssue = MutableStateFlow<String?>(null)
+    /** 最近一次手势失败/降级的具体原因；成功滑动后清空。用于"无法执行手势"暂停时告诉用户为什么。 */
+    val gestureIssue: StateFlow<String?> = _gestureIssue.asStateFlow()
+
     @Volatile
     var runStartedAtMs: Long? = null
         private set
@@ -133,6 +137,7 @@ object SchedulerController {
         if (!RunStateHub.dispatch(RunEvent.Start)) return "当前状态不能开始：${RunStateHub.state.value}"
 
         _stopCause.value = null
+        _gestureIssue.value = null
         _profileName.value = profileName
         // 第 6 轮：统计 + 断线守护 + 调试日志
         val startedWall = System.currentTimeMillis()
@@ -166,6 +171,12 @@ object SchedulerController {
             actuator = AccessibilitySwipeActuator(
                 planner, gate = guard::preSwipeCheck,
                 planLog = { DebugLog.write("[RUN $tag] $it") },
+                onIssue = {
+                    _gestureIssue.value = it
+                    Log.w(TAG, "gesture issue: $it")
+                    DebugLog.write("[RUN $tag] gesture issue: $it")
+                },
+                onOk = { if (_gestureIssue.value != null) _gestureIssue.value = null },
             ),
             state = RunStateHub.state,
             dispatch = RunStateHub::dispatch,

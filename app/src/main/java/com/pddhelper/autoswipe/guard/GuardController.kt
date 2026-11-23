@@ -69,7 +69,12 @@ class GuardController(
      */
     @Synchronized
     fun preSwipeCheck(): Boolean {
-        if (clock.nowMs() < holdUntilMs) return false
+        if (clock.nowMs() < holdUntilMs) {
+            // 介入暂停期内不滑。若状态还是"运行中"（如用户在暂停期内手动点了"继续"），必须真的暂停，
+            // 否则调度器会把这次"没滑"误记成"无法执行手势"，并且永远不会自动恢复。
+            if (state.value == RunState.Running) dispatch(RunEvent.AutoPause(AutoPauseReason.USER_TOUCH))
+            return false
+        }
         val verdict = GuardEvaluator.evaluate(env.capture(), config)
         if (verdict is GuardVerdict.Pause) {
             pauseFor(verdict.reason)
