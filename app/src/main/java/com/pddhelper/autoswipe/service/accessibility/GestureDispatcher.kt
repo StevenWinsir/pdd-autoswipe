@@ -77,11 +77,16 @@ class GestureDispatcher(private val service: AccessibilityService) {
                 previous?.continueStroke(path, 0, seg.durationMs.toLong(), willContinue)
                     ?: GestureDescription.StrokeDescription(path, 0, seg.durationMs.toLong(), willContinue)
             } catch (e: RuntimeException) {
-                lastRejectDetail = "构造描边失败 ${e.javaClass.simpleName}: ${e.message}"
-                return GestureResult.REJECTED
+                lastRejectDetail = "构造第 ${i + 1} 段描边失败 ${e.javaClass.simpleName}: ${e.message}"
+                return if (i > 0) GestureResult.CANCELLED else GestureResult.REJECTED
             }
             previous = stroke
             val r = dispatchOne(GestureDescription.Builder().addStroke(stroke).build())
+            if (r == GestureResult.REJECTED && i > 0) {
+                // 手势已经开始（手指按下并走过前几段）才被拒绝：不能当作"没发出去"去重试，否则会连滑两个视频。
+                lastRejectDetail = "第 ${i + 1}/${last + 1} 段被拒绝：$lastRejectDetail"
+                return GestureResult.CANCELLED
+            }
             if (r != GestureResult.COMPLETED) return r
         }
         return GestureResult.COMPLETED

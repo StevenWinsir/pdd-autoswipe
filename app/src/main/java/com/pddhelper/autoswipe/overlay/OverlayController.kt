@@ -39,6 +39,8 @@ data class OverlayModel(
     val profileName: String = "",
     val nextSwipeAtMs: Long? = null,
     val runStartedAtMs: Long? = null,
+    /** 最近一次手势失败原因（仅“无法执行手势”暂停时显示）。 */
+    val issue: String? = null,
 )
 
 /**
@@ -155,6 +157,8 @@ class OverlayController(
         val next = m.nextSwipeAtMs
         tvNext.text = if (m.state == RunState.Running && next != null) {
             "下次滑动：${((next - nowMs() + 999) / 1000).coerceAtLeast(0)} 秒后"
+        } else if (m.state is RunState.AutoPaused && m.state.reason == com.pddhelper.autoswipe.state.AutoPauseReason.GESTURE_UNAVAILABLE && m.issue != null) {
+            "原因：${m.issue}"
         } else "下次滑动：—"
     }
 

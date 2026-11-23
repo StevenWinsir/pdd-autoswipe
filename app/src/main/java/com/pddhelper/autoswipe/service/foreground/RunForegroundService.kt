@@ -88,9 +88,13 @@ class RunForegroundService : Service() {
     private suspend fun observe() {
         combine(
             RunStateHub.state, SchedulerController.stats, SchedulerController.profileName,
-            AppData.settings, SchedulerController.nextSwipeAtMs,
-        ) { state, stats, profile, settings, next ->
-            Snapshot(state, stats, profile, settings, next)
+            AppData.settings, SchedulerController.nextSwipeAtMs, SchedulerController.gestureIssue,
+        ) { vals ->
+            @Suppress("UNCHECKED_CAST")
+            Snapshot(
+                vals[0] as RunState, vals[1] as com.pddhelper.autoswipe.engine.scheduler.SchedulerStats, vals[2] as String,
+                vals[3] as com.pddhelper.autoswipe.data.AppSettings, vals[4] as Long?, vals[5] as String?,
+            )
         }.collect { snap -> apply(snap) }
     }
 
@@ -100,6 +104,7 @@ class RunForegroundService : Service() {
         val profile: String,
         val settings: com.pddhelper.autoswipe.data.AppSettings,
         val next: Long?,
+        val issue: String?,
     )
 
     private fun isActive(s: RunState) = s == RunState.Running || s is RunState.AutoPaused || s == RunState.ManualPaused || s == RunState.Resting
@@ -114,14 +119,14 @@ class RunForegroundService : Service() {
             val o = overlay ?: OverlayController(this, callbacks).also { overlay = it }
             if (!o.isShown) o.show(settings.overlaySide, settings.overlayYFraction) { SchedulerController.nowMs() }
             o.setHidden(settings.hideOverlayWhenRunning && isActive(state))
-            o.render(OverlayModel(state, stats, profile, snap.next, SchedulerController.runStartedAtMs))
+            o.render(OverlayModel(state, stats, profile, snap.next, SchedulerController.runStartedAtMs, snap.issue))
         } else {
             overlay?.destroy()
             overlay = null
         }
 
         // 3) 通知
-        val model = NotificationModel.from(state, stats, profile, overlayEnabled = settings.overlayEnabled)
+        val model = NotificationModel.from(state, stats, profile, overlayEnabled = settings.overlayEnabled, issue = snap.issue)
         if (model != lastNotification) {
             lastNotification = model
             notifySafely(NOTIF_ID, buildNotification(model))

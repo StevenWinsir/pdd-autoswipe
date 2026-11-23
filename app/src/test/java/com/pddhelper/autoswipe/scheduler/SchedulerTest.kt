@@ -228,10 +228,41 @@ class SchedulerTest {
             launch { rig.scheduler.run() }
             testScheduler.advanceTimeBy(30 * 60_000L)
             assertEquals("$bad", RunState.AutoPaused(AutoPauseReason.GESTURE_UNAVAILABLE), rig.hub.state.value)
-            assertEquals("$bad", 1, rig.calls.size)
+            assertEquals("$bad：瞬时失败最多重试到 3 次后才暂停", 3, rig.calls.size)
             rig.hub.dispatch(RunEvent.Stop)
             advanceUntilIdle()
         }
+    }
+
+    @Test
+    fun `transient gesture failure is retried and does not pause`() = runTest {
+        // 前两次发不出去（如页面切换瞬间取不到窗口），第三次成功
+        val rig = Rig(this, endless, seed = 4) { n, _ -> if (n <= 2) null else GestureResult.COMPLETED }
+        launch { rig.scheduler.run() }
+        testScheduler.advanceTimeBy(30 * 60_000L)
+        assertEquals(RunState.Running, rig.hub.state.value)
+        assertTrue(rig.calls.size >= 3)
+        // 重试间隔：第 1→2、2→3 次相隔 600 ms
+        assertEquals(600L, rig.calls[1].atMs - rig.calls[0].atMs)
+        assertEquals(600L, rig.calls[2].atMs - rig.calls[1].atMs)
+        assertTrue(rig.scheduler.stats.value.swipes >= 1)
+        rig.hub.dispatch(RunEvent.Stop)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `retry gives up immediately when guard already changed the state`() = runTest {
+        lateinit var rig: Rig
+        rig = Rig(this, endless, seed = 4) { _, _ ->
+            rig.hub.dispatch(RunEvent.AutoPause(AutoPauseReason.LEFT_APP)) // 守卫发前确认：已离开拼多多
+            null
+        }
+        launch { rig.scheduler.run() }
+        testScheduler.advanceTimeBy(30 * 60_000L)
+        assertEquals(RunState.AutoPaused(AutoPauseReason.LEFT_APP), rig.hub.state.value)
+        assertEquals(1, rig.calls.size) // 不重试，也不被覆盖成“无法执行手势”
+        rig.hub.dispatch(RunEvent.Stop)
+        advanceUntilIdle()
     }
 
     @Test
