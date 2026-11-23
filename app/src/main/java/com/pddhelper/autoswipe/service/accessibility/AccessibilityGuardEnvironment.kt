@@ -49,6 +49,6 @@ class AccessibilityGuardEnvironment(
                 }
             }
         }
-        return GuardSnapshot(screenOn, locked, landscape, pkg, page)
+        return GuardSnapshot(screenOn, locked, landscape, pkg, page, AppData.settings.value.lenientPageCheck)
     }
 }

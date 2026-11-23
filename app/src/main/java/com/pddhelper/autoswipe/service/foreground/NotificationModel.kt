@@ -14,7 +14,7 @@ data class NotificationModel(
     enum class Action(val label: String) { PAUSE("暂停"), RESUME("继续") }
 
     companion object {
-        fun from(state: RunState, stats: SchedulerStats, profileName: String, overlayEnabled: Boolean): NotificationModel {
+        fun from(state: RunState, stats: SchedulerStats, profileName: String, overlayEnabled: Boolean, issue: String? = null): NotificationModel {
             val active = state == RunState.Running || state is RunState.AutoPaused ||
                 state == RunState.ManualPaused || state == RunState.Resting
             val action = when {
@@ -22,7 +22,11 @@ data class NotificationModel(
                 state == RunState.Running || state is RunState.AutoPaused || state == RunState.Resting -> Action.PAUSE
                 else -> null
             }
-            val base = "方案：$profileName · 已上滑 ${stats.swipes} 次"
+            var base = "方案：$profileName · 已上滑 ${stats.swipes} 次"
+            // "无法执行手势"：把具体原因直接放进通知，不用切回本应用就能看到
+            if (state is RunState.AutoPaused && state.reason == com.pddhelper.autoswipe.state.AutoPauseReason.GESTURE_UNAVAILABLE && issue != null) {
+                base += "\n原因：$issue"
+            }
             val text = if (active && !overlayEnabled) "$base\n悬浮窗已关闭，屏幕可能熄灭" else base
             return NotificationModel(state.displayText(), text, action, showStop = active)
         }

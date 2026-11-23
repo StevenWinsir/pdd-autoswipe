@@ -27,6 +27,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val runState: StateFlow<RunState> = RunStateHub.state
 
     val schedulerStats: StateFlow<SchedulerStats> = SchedulerController.stats
+    val gestureIssue: StateFlow<String?> = SchedulerController.gestureIssue
 
     val profiles: StateFlow<ProfilesState> = AppData.profiles
     val activeId: StateFlow<String> = AppData.activeId
@@ -60,6 +61,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         AppData.updateSettings { it.copy(overlayEnabled = on) }
         if (on && permissions.value.overlayGranted) RunForegroundService.ensureRunning(getApplication())
     }
+
+    fun setDwellOverride(o: com.pddhelper.autoswipe.data.DwellOverride) = AppData.updateSettings { it.copy(dwellOverride = o) }
+
+    fun setLenientPageCheck(on: Boolean) = AppData.updateSettings { it.copy(lenientPageCheck = on) }
 
     fun setHideOverlayWhenRunning(on: Boolean) = AppData.updateSettings { it.copy(hideOverlayWhenRunning = on) }
 

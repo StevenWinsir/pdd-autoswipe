@@ -2,6 +2,7 @@ package com.pddhelper.autoswipe.service.accessibility
 
 import com.pddhelper.autoswipe.engine.gesture.GestureResult
 import com.pddhelper.autoswipe.engine.gesture.Pt
+import com.pddhelper.autoswipe.overlay.OverlayZones
 import com.pddhelper.autoswipe.engine.gesture.ScreenArea
 import com.pddhelper.autoswipe.engine.gesture.SwipePlan
 import com.pddhelper.autoswipe.engine.scheduler.SwipeActuator
@@ -18,15 +19,35 @@ class AccessibilitySwipeActuator(
     private val gate: () -> Boolean = { true },
     /** 调试日志：每次滑动的起终点（占可用区域的百分比）与时长（2.8）。 */
     private val planLog: (String) -> Unit = {},
+    /** 失败/降级原因（给界面与日志）。每次成功滑动后调用 [onOk]。 */
+    private val onIssue: (String) -> Unit = {},
+    private val onOk: () -> Unit = {},
 ) : SwipeActuator {
     override suspend fun swipe(kind: SwipeKind): GestureResult? {
-        val svc = SwipeAccessibilityService.instance ?: return null
-        if (!gate()) return null
-        val area = ScreenAreaResolver.resolve(svc) ?: return null
-        val plan = planner.plan(kind, area) ?: return null
+        val svc = SwipeAccessibilityService.instance ?: return fail("无障碍服务实例为空（服务未连接）")
+        if (!gate()) return fail("发前确认未通过（守卫判定暂停或处于用户介入暂停期）")
+        val area = ScreenAreaResolver.resolve(svc)
+            ?: return fail("取不到手势可用区域：${ScreenAreaResolver.describe(svc)}")
+        val plan = planner.plan(kind, area)
+            ?: return fail("无法生成 $kind 手势路径：区域 ${area.width.toInt()}x${area.height.toInt()} 横屏=${area.isLandscape} 禁区=${OverlayZones.zones().size}个")
         planLog(describe(kind, plan, area))
-        return svc.gestureDispatcher.dispatch(plan)
+        val d = svc.gestureDispatcher
+        var r = d.dispatch(plan)
+        if (r == GestureResult.REJECTED) {
+            // 部分系统拒绝"续接描边"：改用单段手势重试一次（变速退化为匀速，但仍是同一条路径与时长）
+            onIssue("分段手势被系统拒绝（${d.lastRejectDetail}），改用单段手势重试")
+            r = d.dispatch(plan, singleStroke = true)
+            if (r == GestureResult.REJECTED) onIssue("单段手势也被系统拒绝（${d.lastRejectDetail}）")
+        }
+        when (r) {
+            GestureResult.COMPLETED -> onOk()
+            GestureResult.BUSY -> onIssue("上一个手势还没结束（BUSY）")
+            else -> Unit
+        }
+        return r
     }
+
+    private fun fail(msg: String): GestureResult? { onIssue(msg); return null }
 
     private fun describe(kind: SwipeKind, plan: SwipePlan, area: ScreenArea): String {
         fun px(p: Pt) = "(%.1f%%,%.1f%%)".format(java.util.Locale.ROOT, (p.x - area.left) / area.width * 100, (p.y - area.top) / area.height * 100)

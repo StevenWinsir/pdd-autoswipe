@@ -43,6 +43,7 @@ private fun MainRoute(viewModel: MainViewModel) {
     val permissions by viewModel.permissions.collectAsState()
     val runState by viewModel.runState.collectAsState()
     val stats by viewModel.schedulerStats.collectAsState()
+    val gestureIssue by viewModel.gestureIssue.collectAsState()
     val quickTest by viewModel.quickTest.collectAsState()
     val fixedSeed by viewModel.fixedSeed.collectAsState()
     val runMessage by viewModel.runMessage.collectAsState()
@@ -84,6 +85,7 @@ private fun MainRoute(viewModel: MainViewModel) {
         permissions = permissions,
         runState = runState,
         stats = stats,
+        gestureIssue = gestureIssue,
         quickTest = quickTest,
         fixedSeed = fixedSeed,
         runMessage = runMessage,
@@ -97,6 +99,8 @@ private fun MainRoute(viewModel: MainViewModel) {
             if (on && !permissions.overlayGranted) SettingsNavigator.openOverlay(context)
         },
         onHideOverlayWhenRunning = viewModel::setHideOverlayWhenRunning,
+        onLenientPageCheck = viewModel::setLenientPageCheck,
+        onDwellOverride = viewModel::setDwellOverride,
         onStopSchedule = viewModel::setStopSchedule,
         onOpenSettings = { context.startActivity(android.content.Intent(context, SettingsActivity::class.java)) },
         onStart = viewModel::startRun,

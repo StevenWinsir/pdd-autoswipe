@@ -146,25 +146,37 @@ class Scheduler(
         return true
     }
 
-    /** 发一次手势。发之前再确认一次"运行中"，保证停止后不再有新手势。 */
+    /**
+     * 发一次手势。发之前再确认一次"运行中"，保证停止后不再有新手势。
+     *
+     * "没能发出去"（null / BUSY / 被拒）常是瞬时的（页面切换瞬间取不到窗口、上一个手势刚收尾等），
+     * 所以最多尝试 [MAX_ATTEMPTS] 次、每次间隔 [RETRY_DELAY_MS]；仍不行才暂停（"不确定就暂停"）。
+     * 重试期间状态一变（守卫已发出更具体的暂停原因、用户暂停/停止）立即放弃，不覆盖那个原因。
+     * 手势一旦开始（含中途失败）不会重试：中途失败按"被取消"处理，避免连滑两个视频。
+     */
     private suspend fun act(kind: SwipeKind): Boolean {
-        if (state.value != RunState.Running) return false
-        val result = actuator.swipe(kind)
-        log.log("swipe $kind -> $result")
-        return when (result) {
-            GestureResult.COMPLETED -> {
-                if (kind == SwipeKind.NEXT) _stats.update { it.copy(swipes = it.swipes + 1) }
-                true
-            }
-            GestureResult.CANCELLED -> {
-                dispatch(RunEvent.AutoPause(AutoPauseReason.GESTURE_CANCELLED))
-                false
-            }
-            else -> { // null / BUSY / REJECTED
-                // 第 4 轮：守卫的发前确认可能已把状态改成更具体的自动暂停原因，不要覆盖它
-                // （否则会变成"无法执行手势"，失去自动恢复）。
-                if (state.value == RunState.Running) dispatch(RunEvent.AutoPause(AutoPauseReason.GESTURE_UNAVAILABLE))
-                false
+        var attempt = 0
+        while (true) {
+            if (state.value != RunState.Running) return false
+            val result = actuator.swipe(kind)
+            log.log("swipe $kind -> $result" + if (attempt > 0) " (attempt ${attempt + 1})" else "")
+            when (result) {
+                GestureResult.COMPLETED -> {
+                    if (kind == SwipeKind.NEXT) _stats.update { it.copy(swipes = it.swipes + 1) }
+                    return true
+                }
+                GestureResult.CANCELLED -> {
+                    dispatch(RunEvent.AutoPause(AutoPauseReason.GESTURE_CANCELLED))
+                    return false
+                }
+                else -> { // null / BUSY / REJECTED
+                    if (state.value != RunState.Running) return false
+                    if (++attempt >= MAX_ATTEMPTS) {
+                        dispatch(RunEvent.AutoPause(AutoPauseReason.GESTURE_UNAVAILABLE))
+                        return false
+                    }
+                    withTimeoutOrNull(RETRY_DELAY_MS) { state.first { it != RunState.Running } }
+                }
             }
         }
     }
@@ -257,4 +269,9 @@ class Scheduler(
 
     private fun minToMs(min: Double) = (min * 60_000.0).toLong()
     private fun secToMs(s: Double) = (s * 1000.0).toLong()
+
+    private companion object {
+        const val MAX_ATTEMPTS = 3
+        const val RETRY_DELAY_MS = 600L
+    }
 }

@@ -47,7 +47,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
@@ -90,6 +92,10 @@ object SchedulerController {
     /** 下一次滑动的预计时刻（单调时钟）；null = 当前没有倒计时。 */
     val nextSwipeAtMs: StateFlow<Long?> = _nextSwipeAtMs.asStateFlow()
 
+    private val _gestureIssue = MutableStateFlow<String?>(null)
+    /** 最近一次手势失败/降级的具体原因；成功滑动后清空。用于"无法执行手势"暂停时告诉用户为什么。 */
+    val gestureIssue: StateFlow<String?> = _gestureIssue.asStateFlow()
+
     @Volatile
     var runStartedAtMs: Long? = null
         private set
@@ -102,7 +108,8 @@ object SchedulerController {
 
     private fun effectiveScheduler(profile: ParamProfile) =
         profile.scheduler.let { p ->
-            val q = if (quickTest.value) SchedulerParams.quickTest(p) else p
+            val base = com.pddhelper.autoswipe.data.DwellOverride.apply(p, AppData.settings.value.dwellOverride)
+            val q = if (quickTest.value) SchedulerParams.quickTest(base) else base
             if (fixedSeed.value) q.copy(debugSeed = FIXED_SEED) else q
         }
 
@@ -133,6 +140,7 @@ object SchedulerController {
         if (!RunStateHub.dispatch(RunEvent.Start)) return "当前状态不能开始：${RunStateHub.state.value}"
 
         _stopCause.value = null
+        _gestureIssue.value = null
         _profileName.value = profileName
         // 第 6 轮：统计 + 断线守护 + 调试日志
         val startedWall = System.currentTimeMillis()
@@ -166,6 +174,12 @@ object SchedulerController {
             actuator = AccessibilitySwipeActuator(
                 planner, gate = guard::preSwipeCheck,
                 planLog = { DebugLog.write("[RUN $tag] $it") },
+                onIssue = {
+                    _gestureIssue.value = it
+                    Log.w(TAG, "gesture issue: $it")
+                    DebugLog.write("[RUN $tag] gesture issue: $it")
+                },
+                onOk = { if (_gestureIssue.value != null) _gestureIssue.value = null },
             ),
             state = RunStateHub.state,
             dispatch = RunStateHub::dispatch,
@@ -195,7 +209,7 @@ object SchedulerController {
             }
             // 运行中切换/编辑方案：下一次滑动起按新参数（drop(1) 跳过启动时的初值）
             val switcher = launch {
-                combine(AppData.profiles, AppData.activeId) { st, id -> st.find(id) ?: st.default }
+                combine(AppData.profiles, AppData.activeId, AppData.settings.map { it.dwellOverride }.distinctUntilChanged()) { st, id, _ -> st.find(id) ?: st.default }
                     .drop(1)
                     .collect { p ->
                         if (ProfileValidator.validate(p).isNotEmpty()) return@collect

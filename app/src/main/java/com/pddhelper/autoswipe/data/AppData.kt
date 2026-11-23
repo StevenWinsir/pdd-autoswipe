@@ -36,6 +36,10 @@ object AppData {
     private val K_STOP = stringPreferencesKey("stop_schedule")
     private val K_DISCLAIMER = intPreferencesKey("disclaimer_version")
     private val K_DEBUG_LOG = booleanPreferencesKey("debug_log")
+    private val K_DW_ON = booleanPreferencesKey("dwell_override_on")
+    private val K_DW_MIN = floatPreferencesKey("dwell_override_min")
+    private val K_DW_MAX = floatPreferencesKey("dwell_override_max")
+    private val K_LENIENT = booleanPreferencesKey("lenient_page_check")
     private val K_LEARNED = stringPreferencesKey("learned_rule")
     private val K_CAL_POS = stringPreferencesKey("calib_pos")
     private val K_CAL_NEG = stringPreferencesKey("calib_neg")
@@ -74,10 +78,19 @@ object AppData {
             stopSchedule = StopSchedule.decode(prefs[K_STOP]),
             acceptedDisclaimerVersion = prefs[K_DISCLAIMER] ?: 0,
             debugLogEnabled = prefs[K_DEBUG_LOG] ?: false,
+            lenientPageCheck = prefs[K_LENIENT] ?: false,
+            dwellOverride = DwellOverride(prefs[K_DW_ON] ?: false, (prefs[K_DW_MIN] ?: 1f).toDouble(), (prefs[K_DW_MAX] ?: 3f).toDouble()),
             learnedRule = com.pddhelper.autoswipe.guard.LearnedRule.decode(prefs[K_LEARNED]),
             calibPositives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_POS]),
             calibNegatives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_NEG]),
         )
+        // 升级后用已保存的样本按最新学习规则重算一次，不必让用户重新校准
+        _settings.value.let { st ->
+            if (st.calibPositives.size >= com.pddhelper.autoswipe.guard.VideoRuleLearner.MIN_POSITIVES) {
+                val r = com.pddhelper.autoswipe.guard.VideoRuleLearner.learn(st.calibPositives, st.calibNegatives)
+                if (r is com.pddhelper.autoswipe.guard.LearnResult.Ok && r.rule != st.learnedRule) _settings.value = st.copy(learnedRule = r.rule)
+            }
+        }
         DebugLog.enabled = _settings.value.debugLogEnabled
     }
 
@@ -114,6 +127,10 @@ object AppData {
             it[K_STOP] = StopSchedule.encode(s.stopSchedule)
             it[K_DISCLAIMER] = s.acceptedDisclaimerVersion
             it[K_DEBUG_LOG] = s.debugLogEnabled
+            it[K_LENIENT] = s.lenientPageCheck
+            it[K_DW_ON] = s.dwellOverride.enabled
+            it[K_DW_MIN] = s.dwellOverride.minS.toFloat()
+            it[K_DW_MAX] = s.dwellOverride.maxS.toFloat()
             s.learnedRule?.let { r -> it[K_LEARNED] = r.encode() } ?: it.remove(K_LEARNED)
             it[K_CAL_POS] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibPositives)
             it[K_CAL_NEG] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibNegatives)

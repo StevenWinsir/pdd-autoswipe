@@ -31,8 +31,9 @@ object ProfileTemplates {
         id = FAST_ID, name = "快速", builtIn = true,
         gesture = GestureParams(durationMs = DoubleRange(150.0, 420.0)),
         scheduler = SchedulerParams(
-            dwellMinS = 2.0, dwellMeanS = 5.0, dwellMaxS = 20.0,
-            revisitProb = 2.0, longDwellProb = 3.0, shortSwipeProb = 3.0,
+            // 每次上滑间隔 1～3 秒；不设长停留（会破坏 1～3 秒的节奏），回看/补滑本身也很短
+            dwellMinS = 1.0, dwellMeanS = 2.0, dwellMaxS = 3.0,
+            revisitProb = 2.0, longDwellProb = 0.0, shortSwipeProb = 3.0,
             sessionMin = DoubleRange(20.0, 40.0), restMin = DoubleRange(1.0, 3.0),
         ),
     )

@@ -6,6 +6,8 @@ import android.os.Build
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityWindowInfo
+import com.pddhelper.autoswipe.engine.gesture.AreaChooser
+import com.pddhelper.autoswipe.engine.gesture.IntBox
 import com.pddhelper.autoswipe.engine.gesture.ScreenArea
 
 /**
@@ -16,12 +18,13 @@ import com.pddhelper.autoswipe.engine.gesture.ScreenArea
 object ScreenAreaResolver {
 
     fun resolve(service: AccessibilityService): ScreenArea? {
-        val usable = usableDisplayRect(service) ?: return null
-        // 活动窗口与可用区域求交；求交为空（异常）时返回 null，不猜
-        val r = Rect(activeAppWindowBounds(service) ?: usable)
-        if (!r.intersect(usable)) return null
-        if (r.width() <= 0 || r.height() <= 0) return null
-        return ScreenArea(r.left.toFloat(), r.top.toFloat(), r.width().toFloat(), r.height().toFloat())
+        val u = usableDisplayRect(service) ?: return null
+        val a = activeAppWindowBounds(service)
+        val r = AreaChooser.choose(
+            IntBox(u.left, u.top, u.right, u.bottom),
+            a?.let { IntBox(it.left, it.top, it.right, it.bottom) },
+        ) ?: return null
+        return ScreenArea(r.left.toFloat(), r.top.toFloat(), r.width.toFloat(), r.height.toFloat())
     }
 
     private fun activeAppWindowBounds(service: AccessibilityService): Rect? = try {
@@ -52,4 +55,8 @@ object ScreenAreaResolver {
             Rect(0, 0, size.x, size.y)
         }
     }
+
+    /** 失败诊断：可用区域与活动应用窗口边界（只有数字，不含内容）。 */
+    fun describe(service: AccessibilityService): String =
+        "usable=${usableDisplayRect(service)?.toShortString() ?: "null"} activeApp=${activeAppWindowBounds(service)?.toShortString() ?: "null"}"
 }

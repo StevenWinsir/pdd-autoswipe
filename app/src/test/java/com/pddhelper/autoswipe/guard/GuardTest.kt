@@ -220,4 +220,52 @@ class GuardTest {
         assertEquals(RunState.Resting, r.state.value)
         assertNull(StateMachine.reduce(RunState.ManualPaused, RunEvent.AutoResume))
     }
+
+    @Test fun `gate inside hold period really pauses instead of silently refusing`() {
+        val r = Rig(config)
+        r.guard.onUserIntervention()                 // 运行中 → 自动暂停(用户操作)，进入介入暂停期
+        assertEquals(RunState.AutoPaused(AutoPauseReason.USER_TOUCH), r.state.value)
+        r.dispatch(RunEvent.ManualPause)
+        r.dispatch(RunEvent.ManualResume)            // 用户在暂停期内手动点了"继续"
+        assertEquals(RunState.Running, r.state.value)
+        // 之前：返回 false 但状态仍是"运行中" → 调度器把它记成"无法执行手势"（且不会自动恢复）
+        assertFalse(r.guard.preSwipeCheck())
+        assertEquals(RunState.AutoPaused(AutoPauseReason.USER_TOUCH), r.state.value)
+    }
+
+    @Test fun `lenient mode lets unknown page through but not explicit non-video pages`() {
+        val unknown = snap(page = PageClassification(PageKind.UNKNOWN, 0, emptyList()))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.NOT_VIDEO_PAGE), GuardEvaluator.evaluate(unknown, config))
+        assertEquals(GuardVerdict.Ok, GuardEvaluator.evaluate(unknown.copy(lenientUnknown = true), config))
+        assertEquals(GuardVerdict.Ok, GuardEvaluator.evaluate(snap(page = null).copy(lenientUnknown = true), config))
+        // 明确识别的非视频页、离开应用、横屏、灭屏：宽松模式也照样暂停
+        fun lenient(s: GuardSnapshot) = GuardEvaluator.evaluate(s.copy(lenientUnknown = true), config)
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LIVE_ROOM), lenient(snap(page = PageClassification(PageKind.LIVE, 0, emptyList()))))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.PAYMENT_PAGE), lenient(snap(page = PageClassification(PageKind.PAYMENT, 0, emptyList()))))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.DIALOG), lenient(snap(page = PageClassification(PageKind.DIALOG, 0, emptyList()))))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), lenient(snap(pkg = "com.tencent.mm")))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LANDSCAPE), lenient(snap(landscape = true)))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF), lenient(snap(screenOn = false)))
+    }
+
+    @Test fun `unknown page must persist for several ticks before pausing`() {
+        val r = Rig(config)
+        r.snapshot = snap(page = PageClassification(PageKind.UNKNOWN, 0, emptyList()))
+        r.advance(800); r.advance(800)               // 只连续 2 次认不出：翻页动画/加载瞬间，不暂停
+        assertEquals(RunState.Running, r.state.value)
+        r.snapshot = snap()                           // 认出来了：计数清零
+        r.advance(800)
+        r.snapshot = snap(page = PageClassification(PageKind.UNKNOWN, 0, emptyList()))
+        r.advance(800); r.advance(800)
+        assertEquals(RunState.Running, r.state.value)
+        r.advance(800)                                // 连续第 3 次
+        assertEquals(RunState.AutoPaused(AutoPauseReason.NOT_VIDEO_PAGE), r.state.value)
+    }
+
+    @Test fun `other pause reasons are still immediate`() {
+        val r = Rig(config)
+        r.snapshot = snap(pkg = "com.tencent.mm")
+        r.advance(800)
+        assertEquals(RunState.AutoPaused(AutoPauseReason.LEFT_APP), r.state.value)
+    }
 }

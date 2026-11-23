@@ -45,6 +45,7 @@ fun MainScreen(
     permissions: PermissionSnapshot,
     runState: RunState,
     stats: SchedulerStats,
+    gestureIssue: String?,
     quickTest: Boolean,
     fixedSeed: Boolean,
     runMessage: String?,
@@ -54,6 +55,8 @@ fun MainScreen(
     onSelectProfile: (String) -> Unit,
     onOverlayEnabled: (Boolean) -> Unit,
     onHideOverlayWhenRunning: (Boolean) -> Unit,
+    onLenientPageCheck: (Boolean) -> Unit,
+    onDwellOverride: (com.pddhelper.autoswipe.data.DwellOverride) -> Unit,
     onStopSchedule: (StopSchedule) -> Unit,
     onOpenSettings: () -> Unit,
     onStart: () -> Unit,
@@ -85,13 +88,13 @@ fun MainScreen(
     ) {
         Text("拼多多上滑助手", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
-        StatusCard(runState, permissions, onOpenCalibration)
+        StatusCard(runState, permissions, gestureIssue, settings.lenientPageCheck, onLenientPageCheck, onOpenCalibration)
 
         RunControlCard(runState, stats, quickTest, fixedSeed, runMessage, onStart, onStop, onPause, onResume, onQuickTest, onFixedSeed)
 
         RunOptionsCard(
             profiles, activeId, settings, runState,
-            onSelectProfile, onOverlayEnabled, onHideOverlayWhenRunning, onStopSchedule, onOpenSettings,
+            onSelectProfile, onOverlayEnabled, onHideOverlayWhenRunning, onLenientPageCheck, onDwellOverride, onStopSchedule, onOpenSettings,
         )
 
         Text("权限检查清单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -185,7 +188,7 @@ private fun RunControlCard(
 }
 
 @Composable
-private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, onOpenCalibration: () -> Unit) {
+private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, gestureIssue: String?, lenient: Boolean, onLenientPageCheck: (Boolean) -> Unit, onOpenCalibration: () -> Unit) {
     val color = when (runState) {
         is RunState.Error -> Red
         RunState.Idle -> Green
@@ -203,9 +206,15 @@ private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, onOp
                 if (runState is RunState.Error && !permissions.accessibilityEnabled) {
                     Text("请先在下方开启无障碍服务", style = MaterialTheme.typography.bodySmall)
                 }
+                if (runState is RunState.AutoPaused && runState.reason == com.pddhelper.autoswipe.state.AutoPauseReason.GESTURE_UNAVAILABLE) {
+                    Text("原因：${gestureIssue ?: "未记录（请再试一次）"}", style = MaterialTheme.typography.bodySmall)
+                }
                 if (runState is RunState.AutoPaused && runState.reason == com.pddhelper.autoswipe.state.AutoPauseReason.NOT_VIDEO_PAGE) {
-                    Text("如果当前确实是视频页，请先停止运行，再点下方“页面校准”让应用学习。", style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = onOpenCalibration) { Text("去校准") }
+                    Text("如果当前确实是视频页：可开启“宽松模式”（认不出页面类型也继续滑），或停止运行后做“页面校准”。", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!lenient) Button(onClick = { onLenientPageCheck(true) }) { Text("开启宽松模式") }
+                        OutlinedButton(onClick = onOpenCalibration) { Text("去校准") }
+                    }
                 }
             }
         }

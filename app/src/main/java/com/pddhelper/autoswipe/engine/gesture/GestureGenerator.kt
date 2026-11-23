@@ -75,7 +75,13 @@ class GestureGenerator(private val random: RandomSource) {
         return buildPlan(start, control, end, total, safe)
     }
 
-    /** 3～5 段连续描边；时间均分（带抖动），经 smoothstep 映射到曲线参数 → 短-长-长-短。 */
+    /**
+     * 3～5 段连续描边；时间均分（带抖动），经 [ease] 映射到曲线参数 → 起步慢、随后加速并保持速度直到抬手。
+     *
+     * 注意：不能用 smoothstep 那种"两头慢"的曲线——抬手瞬间速度趋近 0 时，系统的速度跟踪器测得的甩动速度≈0，
+     * 视频翻页控件（ViewPager/RecyclerView 吸附）不触发 fling，只会按位移判断：滑不到一半就弹回原页。
+     * 真人上滑翻页是"带速度抬手"的甩动，所以抬手速度必须不低于平均速度。
+     */
     private fun buildPlan(start: Pt, control: Pt, end: Pt, totalMs: Double, safe: PixelRect): SwipePlan {
         val n = random.uniformInt(MIN_SEGMENTS, MAX_SEGMENTS)
         val weights = DoubleArray(n) { 1.0 + random.uniform(-0.12, 0.12) }
@@ -87,8 +93,8 @@ class GestureGenerator(private val random: RandomSource) {
         val segments = ArrayList<StrokeSegment>(n)
         var usedMs = 0
         for (i in 0 until n) {
-            val t0 = smooth(cum[i])
-            val t1 = smooth(cum[i + 1])
+            val t0 = ease(cum[i])
+            val t1 = ease(cum[i + 1])
             val pts = (0..POINTS_PER_SEGMENT).map { k ->
                 bezier(start, control, end, t0 + (t1 - t0) * k / POINTS_PER_SEGMENT).clampTo(safe)
             }
@@ -111,7 +117,15 @@ class GestureGenerator(private val random: RandomSource) {
         const val MAX_SEGMENTS = 5
         const val POINTS_PER_SEGMENT = 4
 
-        private fun smooth(t: Double) = t * t * (3 - 2 * t)
+        /** 加速段占总时间的比例；之后匀速到抬手。抬手速度 = 平均速度 / (1 - ACCEL/2)（0.45 时约 1.29 倍）。 */
+        internal const val ACCEL_FRACTION = 0.45
+
+        /** 时间进度 s∈[0,1] → 路径进度：速度先线性增至 1 再保持（速度曲线末端不为 0）。 */
+        internal fun ease(s: Double): Double {
+            val a = ACCEL_FRACTION
+            val total = 1 - a / 2
+            return if (s < a) s * s / (2 * a) / total else (a / 2 + (s - a)) / total
+        }
 
         internal fun bezier(a: Pt, c: Pt, b: Pt, t: Double): Pt {
             val u = 1 - t

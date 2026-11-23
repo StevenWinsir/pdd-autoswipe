@@ -64,7 +64,7 @@ class CalibrationTest {
         val r = VideoRuleLearner.learn(pos, neg)
         assertTrue(r is LearnResult.Ok)
         val rule = (r as LearnResult.Ok).rule
-        assertEquals(4, rule.rightClickRows)
+        assertEquals(3, rule.rightClickRows) // 样本最少 4 行，宽容版降 2 行但不低于 3
         assertTrue(rule.surface && rule.feedMinW != null && rule.forbidEditable)
         pos.forEach { assertTrue(rule.matches(it)) }
         neg.forEach { assertFalse(rule.matches(it)) }
@@ -140,5 +140,25 @@ class CalibrationTest {
         assertEquals(PageKind.PAYMENT, PageClassifier.classify(pay, r).kind)
         // 输入框出现（评论输入态）：不再是视频页
         assertEquals(PageKind.UNKNOWN, PageClassifier.classify(videoPage(editable = true), r).kind)
+    }
+
+    @Test fun relaxedRuleAcceptsVideosWithFewerButtonsButStillRejectsNegatives() {
+        // 样本：6、7 行按钮；非视频页 3 行。宽容版门槛 = 6-2 = 4 行
+        val pos = listOf(videoPage(6), videoPage(7)).map(PageFeatures::extract)
+        val neg = listOf(PageFeatures.extract(homePage()))
+        val rule = (VideoRuleLearner.learn(pos, neg) as LearnResult.Ok).rule
+        assertEquals(4, rule.rightClickRows)
+        assertTrue("换个按钮更少的视频（5 行）也应认得出", rule.matches(PageFeatures.extract(videoPage(5))))
+        assertFalse(rule.matches(PageFeatures.extract(videoPage(3))))
+        neg.forEach { assertFalse(rule.matches(it)) }
+    }
+
+    @Test fun fallsBackToStrictWhenRelaxedWouldMatchNegative() {
+        val pos = listOf(videoPage(5), videoPage(5)).map(PageFeatures::extract)
+        val neg = listOf(videoPage(3, surface = false)).map(PageFeatures::extract) // 与视频页只差在没有 Surface
+        val r = VideoRuleLearner.learn(pos, neg)
+        assertTrue(r is LearnResult.Ok)
+        val rule = (r as LearnResult.Ok).rule
+        neg.forEach { assertFalse(rule.matches(it)) }
     }
 }

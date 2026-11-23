@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pddhelper.autoswipe.data.AppSettings
+import com.pddhelper.autoswipe.data.DwellOverride
 import com.pddhelper.autoswipe.data.ProfilesState
 import com.pddhelper.autoswipe.data.StopSchedule
 import com.pddhelper.autoswipe.state.RunState
@@ -39,6 +40,8 @@ fun RunOptionsCard(
     onSelectProfile: (String) -> Unit,
     onOverlayEnabled: (Boolean) -> Unit,
     onHideOverlayWhenRunning: (Boolean) -> Unit,
+    onLenientPageCheck: (Boolean) -> Unit,
+    onDwellOverride: (DwellOverride) -> Unit,
     onStopSchedule: (StopSchedule) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -74,6 +77,32 @@ fun RunOptionsCard(
                 Switch(settings.hideOverlayWhenRunning, onHideOverlayWhenRunning, enabled = settings.overlayEnabled)
                 Text("  运行时隐藏悬浮球（只保留通知栏控制）", style = MaterialTheme.typography.bodySmall)
             }
+            // 快捷：自定义上滑间隔（运行中改也行，下一轮起生效）
+            val dw = settings.dwellOverride
+            val dwErr = if (dw.enabled) DwellOverride.validate(dw) else null
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(dw.enabled, { onDwellOverride(dw.copy(enabled = it)) })
+                Text("  自定义上滑间隔（秒）", style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumberField("最短", dw.minS, 1, true, Modifier.weight(1f)) { onDwellOverride(dw.copy(minS = it)) }
+                NumberField("最长", dw.maxS, 1, true, Modifier.weight(1f)) { onDwellOverride(dw.copy(maxS = it)) }
+            }
+            Text(
+                dwErr?.let { "间隔无效：$it（未生效）" }
+                    ?: if (dw.enabled) "已生效：每次上滑之间间隔 ${dw.minS}～${dw.maxS} 秒（覆盖当前方案的停留设置；方案里的长停留/回看/补滑概率仍然有效，想完全匀速请在方案里把长停留概率设为 0）。"
+                    else "开启后，用这里的最短/最长间隔覆盖当前方案的停留设置。",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (dwErr != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(settings.lenientPageCheck, onLenientPageCheck)
+                Text("  宽松模式：认不出页面类型时也继续上滑", style = MaterialTheme.typography.bodyMedium)
+            }
+            Text(
+                "开启后，“当前不是视频页”不再暂停；但离开拼多多、灭屏、横屏、你自己操作，以及明确识别为支付/弹窗/搜索/商品/直播页时仍会暂停。",
+                style = MaterialTheme.typography.bodySmall,
+            )
             if (!settings.overlayEnabled) {
                 Text(
                     "悬浮窗已关闭：运行期间屏幕可能熄灭（屏幕熄灭后会自动暂停）。",

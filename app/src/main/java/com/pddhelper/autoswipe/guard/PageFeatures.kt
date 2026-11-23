@@ -152,27 +152,34 @@ object VideoRuleLearner {
 
     fun learn(positives: List<PageFeatures>, negatives: List<PageFeatures>): LearnResult {
         if (positives.size < MIN_POSITIVES) return LearnResult.Fail("视频页样本不足（至少 $MIN_POSITIVES 个），请再采集一次。")
-        val feed = positives.all { it.feedW >= 0.6 && it.feedH >= 0.5 }
-        val surface = positives.all { it.surface }
-        val minRc = positives.minOf { it.rightClickRows }
-        val minRs = positives.minOf { it.rightSmallRows }
-        val rule = LearnedRule(
-            feedMinW = if (feed) positives.minOf { it.feedW } * 0.9 else null,
-            feedMinH = if (feed) positives.minOf { it.feedH } * 0.9 else null,
-            surface = surface,
-            rightClickRows = minRc.takeIf { it >= 3 },
-            rightSmallRows = minRs.takeIf { it >= 3 },
-            forbidEditable = positives.none { it.editable },
-        )
-        if (rule.conditionCount == 0) {
+        val strict = build(positives, tolerance = 0)
+        if (strict.conditionCount == 0) {
             return LearnResult.Fail("没有发现稳定的页面特征（页面可能是自绘的、无障碍里看不到结构）。请导出“页面结构诊断文件”交给开发者。")
         }
+        // 优先用"宽容"版：右侧按钮行数的门槛比样本最小值低 2 行（不同视频的按钮数会变：广告、无点赞的视频等），
+        // 否则换个视频就认不出；但宽容版若会误中"非视频页"样本，就退回严格版。
+        val relaxed = build(positives, tolerance = 2)
+        val rule = if (negatives.none { relaxed.matches(it) }) relaxed else strict
         val bad = negatives.count { rule.matches(it) }
         if (bad > 0) return LearnResult.Fail("学到的特征无法区分视频页与你标记的 $bad 个“非视频页”样本。请在更典型的视频页重新采集，或导出诊断文件。")
         if (negatives.isEmpty() && rule.conditionCount < 2) {
             return LearnResult.Fail("只发现 1 个特征，不够可靠。请再到一个“非视频页”（如首页、商品页）采集一次，用来检验。")
         }
         return LearnResult.Ok(rule)
+    }
+
+    private fun build(pos: List<PageFeatures>, tolerance: Int): LearnedRule {
+        val feed = pos.all { it.feedW >= 0.6 && it.feedH >= 0.5 }
+        val minRc = pos.minOf { it.rightClickRows }
+        val minRs = pos.minOf { it.rightSmallRows }
+        return LearnedRule(
+            feedMinW = if (feed) pos.minOf { it.feedW } * 0.9 else null,
+            feedMinH = if (feed) pos.minOf { it.feedH } * 0.9 else null,
+            surface = pos.all { it.surface },
+            rightClickRows = minRc.takeIf { it >= 3 }?.let { maxOf(3, it - tolerance) },
+            rightSmallRows = minRs.takeIf { it >= 3 }?.let { maxOf(3, it - tolerance) },
+            forbidEditable = pos.none { it.editable },
+        )
     }
 
     fun <T> capped(old: List<T>, add: List<T>): List<T> = (old + add).takeLast(MAX_SAMPLES)

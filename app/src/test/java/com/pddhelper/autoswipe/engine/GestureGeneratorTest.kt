@@ -93,7 +93,7 @@ class GestureGeneratorTest {
     }
 
     @Test
-    fun `分段 3 到 5 段、首尾衔接、短长长短速度曲线`() {
+    fun `分段 3 到 5 段、首尾衔接、起步慢且抬手带速度`() {
         val gen = GestureGenerator(RandomSource.withSeed(50))
         val area = areas[0].second
         val counts = mutableSetOf<Int>()
@@ -107,10 +107,26 @@ class GestureGeneratorTest {
             assertEquals(plan.end, plan.segments.last().points.last())
             fun len(pts: List<Pt>) = pts.zipWithNext().sumOf { (a, b) -> hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) }
             val speeds = plan.segments.map { len(it.points) / it.durationMs }
-            assertTrue("首段应慢于中段 $speeds", speeds.first() < speeds.max())
-            assertTrue("末段应慢于中段 $speeds", speeds.last() < speeds.max())
+            val avg = len(plan.allPoints) / plan.totalDurationMs
+            assertTrue("首段应慢于最快段 $speeds", speeds.first() < speeds.max())
+            // 抬手速度不能低于平均速度，否则系统测得的甩动速度≈0，视频页不翻页、滑一半弹回
+            assertTrue("末段速度应不低于平均速度 $speeds avg=$avg", speeds.last() >= avg * 0.95)
         }
         assertEquals(setOf(3, 4, 5), counts)
+    }
+
+    @Test
+    fun `速度曲线末端不为零且路径进度单调到1`() {
+        assertEquals(0.0, GestureGenerator.ease(0.0), 1e-12)
+        assertEquals(1.0, GestureGenerator.ease(1.0), 1e-12)
+        var prev = 0.0
+        for (i in 1..100) { val v = GestureGenerator.ease(i / 100.0); assertTrue(v > prev); prev = v }
+        // 末端瞬时速度 = (F(1)-F(1-ε))/ε ≈ 1/(1-a/2) > 1（平均速度为 1）
+        val eps = 1e-4
+        val endSpeed = (GestureGenerator.ease(1.0) - GestureGenerator.ease(1.0 - eps)) / eps
+        assertTrue("末端速度应明显大于平均: $endSpeed", endSpeed > 1.2)
+        // 起步更慢
+        assertTrue(GestureGenerator.ease(0.1) < 0.1)
     }
 
     @Test
