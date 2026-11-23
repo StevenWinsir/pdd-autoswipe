@@ -38,6 +38,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".app.ui.CalibrationActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".app.ui.KeepAliveActivity"
             android:exported="false" />
 

@@ -75,6 +75,10 @@ data class AppSettings(
     val acceptedDisclaimerVersion: Int = 0,
     /** 调试日志开关（第 6 轮），默认关闭。 */
     val debugLogEnabled: Boolean = false,
+    /** 页面校准（视频页识别）：学到的本机规则与历史样本。 */
+    val learnedRule: com.pddhelper.autoswipe.guard.LearnedRule? = null,
+    val calibPositives: List<com.pddhelper.autoswipe.guard.PageFeatures> = emptyList(),
+    val calibNegatives: List<com.pddhelper.autoswipe.guard.PageFeatures> = emptyList(),
 )
 
 enum class OverlaySide { LEFT, RIGHT }

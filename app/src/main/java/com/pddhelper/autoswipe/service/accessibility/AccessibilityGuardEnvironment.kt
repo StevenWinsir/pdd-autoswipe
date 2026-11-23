@@ -3,13 +3,12 @@ package com.pddhelper.autoswipe.service.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.res.Configuration
-import android.graphics.Rect
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityNodeInfo
 import com.pddhelper.autoswipe.guard.GuardConfig
 import com.pddhelper.autoswipe.guard.GuardEnvironment
 import com.pddhelper.autoswipe.guard.GuardSnapshot
-import com.pddhelper.autoswipe.guard.NodeLite
+import com.pddhelper.autoswipe.data.AppData
 import com.pddhelper.autoswipe.guard.PageClassifier
 
 /**
@@ -42,51 +41,14 @@ class AccessibilityGuardEnvironment(
                     val eventPkg = SwipeAccessibilityService.lastEventPackage
                     pkg = if (eventPkg == null || eventPkg == rootPkg) rootPkg else null
                     if (pkg == config.targetPackage && !landscape) {
-                        page = PageClassifier.classify(toLite(root, 0, IntArray(1)), config.pageRules)
+                        val rules = config.pageRules.copy(learned = AppData.settings.value.learnedRule)
+                        page = PageClassifier.classify(NodeCapture.toLite(root), rules)
                     }
                 } finally {
-                    recycleCompat(root)
+                    NodeCapture.recycleCompat(root)
                 }
             }
         }
         return GuardSnapshot(screenOn, locked, landscape, pkg, page)
-    }
-
-    /** 只收可见节点；深度与总数设上限，超限的子树直接丢弃（页面会因特征不足而判为"未识别"→暂停）。 */
-    private fun toLite(node: AccessibilityNodeInfo, depth: Int, count: IntArray): NodeLite {
-        count[0]++
-        val r = Rect().also { node.getBoundsInScreen(it) }
-        val kids = ArrayList<NodeLite>()
-        if (depth < MAX_DEPTH) {
-            for (i in 0 until node.childCount) {
-                if (count[0] >= MAX_NODES) break
-                val c = node.getChild(i) ?: continue
-                try {
-                    if (c.isVisibleToUser) kids += toLite(c, depth + 1, count)
-                } finally {
-                    recycleCompat(c)
-                }
-            }
-        }
-        return NodeLite(
-            className = node.className?.toString(),
-            text = node.text?.toString()?.take(MAX_TEXT),
-            desc = node.contentDescription?.toString()?.take(MAX_TEXT),
-            left = r.left, top = r.top, right = r.right, bottom = r.bottom,
-            scrollable = node.isScrollable,
-            editable = node.isEditable,
-            children = kids,
-        )
-    }
-
-    @Suppress("DEPRECATION")
-    private fun recycleCompat(n: AccessibilityNodeInfo) {
-        try { n.recycle() } catch (_: RuntimeException) { }
-    }
-
-    private companion object {
-        const val MAX_DEPTH = 14
-        const val MAX_NODES = 600
-        const val MAX_TEXT = 40
     }
 }

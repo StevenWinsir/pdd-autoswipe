@@ -27,6 +27,7 @@ data class NodeLite(
     val bottom: Int = 0,
     val scrollable: Boolean = false,
     val editable: Boolean = false,
+    val clickable: Boolean = false,
     val children: List<NodeLite> = emptyList(),
 ) {
     val width get() = right - left
@@ -79,6 +80,8 @@ data class PageRules(
     /** 出现输入框：评论/搜索/留言，不像纯视频流，扣分。 */
     val editablePenalty: Int = 3,
     val videoThreshold: Int = 3,
+    /** 页面校准学出的本机规则；存在时视频页只认它（内置打分是未标定的猜测值）。 */
+    val learned: LearnedRule? = null,
 )
 
 data class PageClassification(val kind: PageKind, val score: Int, val hits: List<String>)
@@ -105,6 +108,12 @@ object PageClassifier {
             if (marker || (rule.keywords.isNotEmpty() && hits >= rule.minHits)) {
                 return PageClassification(rule.kind, 0, listOf(if (marker) "class-marker" else "keywords=$hits"))
             }
+        }
+
+        rules.learned?.let { learned ->
+            val f = PageFeatures.extract(root)
+            return if (learned.matches(f)) PageClassification(PageKind.VIDEO, 0, listOf("learned"))
+            else PageClassification(PageKind.UNKNOWN, 0, listOf("learned-mismatch"))
         }
 
         var score = 0

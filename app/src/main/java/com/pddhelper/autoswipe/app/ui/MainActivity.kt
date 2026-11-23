@@ -117,6 +117,7 @@ private fun MainRoute(viewModel: MainViewModel) {
         onOpenBattery = { SettingsNavigator.openBattery(context) },
         onOpenAppDetails = { SettingsNavigator.openAppDetails(context) },
         onOpenStats = { context.startActivity(android.content.Intent(context, StatsActivity::class.java)) },
+        onOpenCalibration = { context.startActivity(android.content.Intent(context, CalibrationActivity::class.java)) },
         onOpenKeepAlive = { context.startActivity(android.content.Intent(context, KeepAliveActivity::class.java)) },
         onShowDisclaimer = { showDisclaimer = true },
         versionName = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "" },
