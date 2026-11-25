@@ -27,7 +27,7 @@ class NotificationModelTest {
     @Test fun `manual pause offers resume, auto pause offers pause`() {
         assertEquals(NotificationModel.Action.RESUME, m(RunState.ManualPaused).action)
         val a = m(RunState.AutoPaused(AutoPauseReason.LEFT_APP))
-        assertEquals("自动暂停：已离开拼多多", a.title)
+        assertEquals("自动暂停：已离开视频应用", a.title)
         assertEquals(NotificationModel.Action.PAUSE, a.action)
     }
 

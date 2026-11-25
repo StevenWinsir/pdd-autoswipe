@@ -43,7 +43,7 @@ class SwipeAccessibilityService : AccessibilityService() {
                 event.packageName?.toString()?.let { lastEventPackage = it }
             AccessibilityEvent.TYPE_TOUCH_INTERACTION_START ->
                 if (isUserEvent(InterventionFilter.EventKind.TOUCH_START, config)) SchedulerController.onUserIntervention()
-            // “忽略页面类型”时不再用拼多多内的滚动事件推断用户操作：直播间弹幕、轮播、自动播放等
+            // “忽略页面类型”时不再用拼多多内的滚动事件推断用户操作（其他 App 一律不用滚动推断，只认真实触摸）：直播间弹幕、轮播、自动播放等
             // 页面自身的滚动会被误当成“用户在滑”而反复暂停；真实触摸（触摸交互开始）和手势被取消仍然会让位。
             AccessibilityEvent.TYPE_VIEW_SCROLLED ->
                 if (!AppData.settings.value.ignorePageType &&

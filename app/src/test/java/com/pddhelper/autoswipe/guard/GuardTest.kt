@@ -52,12 +52,33 @@ class GuardTest {
         assertEquals(GuardVerdict.Ok, v(snap()))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF), v(snap(screenOn = false, pkg = null)))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF), v(snap(locked = true)))
-        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = "com.tencent.mm")))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = "com.miui.home")))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = "com.pddhelper.autoswipe")))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = null)))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.LANDSCAPE), v(snap(landscape = true)))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.NOT_VIDEO_PAGE), v(snap(page = null)))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.LIVE_ROOM), v(snap(page = PageClassification(PageKind.LIVE, 0, emptyList()))))
+    }
+
+    @Test fun `any video app is allowed without page classification`() {
+        fun v(s: GuardSnapshot) = GuardEvaluator.evaluate(s, config)
+        for (pkg in listOf("com.ss.android.ugc.aweme", "com.smile.gifmaker", "tv.danmaku.bili", "com.xingin.xhs", "com.tencent.mm")) {
+            // 其他 App：没有页面识别结果（page = null）也照常上滑
+            assertEquals(pkg, GuardVerdict.Ok, v(snap(pkg = pkg, page = null)))
+            assertEquals(pkg, GuardVerdict.Ok, v(snap(pkg = pkg, page = null).copy(ignorePageType = true)))
+            assertEquals(pkg, GuardVerdict.Pause(AutoPauseReason.LANDSCAPE), v(snap(pkg = pkg, page = null, landscape = true)))
+            assertEquals(pkg, GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF), v(snap(pkg = pkg, page = null, screenOn = false)))
+        }
+    }
+
+    @Test fun `home launcher system ui and own app count as left`() {
+        fun v(s: GuardSnapshot) = GuardEvaluator.evaluate(s, config)
+        for (pkg in listOf("com.miui.home", "com.android.systemui", "com.pddhelper.autoswipe", "com.google.android.apps.nexuslauncher")) {
+            assertEquals(pkg, GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = pkg, page = null)))
+        }
+        // 设备上解析出的默认桌面（不在内置名单里）
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = "com.some.launcher", page = null).copy(foregroundIsHome = true)))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = null, page = null)))
     }
 
     @Test fun `only page reasons alert`() {
@@ -95,7 +116,7 @@ class GuardTest {
     @Test fun `no resume while still away - repeated switching to other apps`() {
         val r = Rig(config)
         repeat(5) { app ->
-            r.snapshot = snap(pkg = listOf("com.tencent.mm", "launcher", "com.pddhelper.autoswipe", "x", "y")[app])
+            r.snapshot = snap(pkg = listOf("com.miui.home", "com.android.launcher3", "com.pddhelper.autoswipe", "com.android.systemui", "com.miui.home")[app])
             r.advance(4000)
             assertEquals(RunState.AutoPaused(AutoPauseReason.LEFT_APP), r.state.value)
         }
@@ -165,7 +186,7 @@ class GuardTest {
         r.dispatch(RunEvent.AutoPause(AutoPauseReason.GESTURE_UNAVAILABLE))
         r.advance(30_000)
         assertEquals(RunState.AutoPaused(AutoPauseReason.GESTURE_UNAVAILABLE), r.state.value)
-        r.snapshot = snap(pkg = "x"); r.advance(2400) // 也不改写原因
+        r.snapshot = snap(pkg = "com.miui.home"); r.advance(2400) // 也不改写原因
         assertEquals(RunState.AutoPaused(AutoPauseReason.GESTURE_UNAVAILABLE), r.state.value)
     }
 
@@ -183,10 +204,10 @@ class GuardTest {
 
     @Test fun `a flapping condition does not resume (needs consecutive ok ticks)`() {
         val r = Rig(config)
-        r.snapshot = snap(pkg = "x"); r.advance(1600)
+        r.snapshot = snap(pkg = "com.miui.home"); r.advance(1600)
         repeat(6) {
             r.snapshot = snap(); r.advance(800)
-            r.snapshot = snap(pkg = "x"); r.advance(800)
+            r.snapshot = snap(pkg = "com.miui.home"); r.advance(800)
         }
         assertEquals(RunState.AutoPaused(AutoPauseReason.LEFT_APP), r.state.value)
     }
@@ -194,7 +215,7 @@ class GuardTest {
     @Test fun `pre-swipe check blocks and pauses at once`() {
         val r = Rig(config)
         assertTrue(r.guard.preSwipeCheck())
-        r.snapshot = snap(pkg = "com.tencent.mm")
+        r.snapshot = snap(pkg = "com.miui.home")
         assertFalse(r.guard.preSwipeCheck())
         assertEquals(RunState.AutoPaused(AutoPauseReason.LEFT_APP), r.state.value)
     }
@@ -216,7 +237,7 @@ class GuardTest {
     @Test fun `guard never touches resting or manual states`() {
         val r = Rig(config)
         r.dispatch(RunEvent.RestStarted)
-        r.snapshot = snap(pkg = "x"); r.advance(5000)
+        r.snapshot = snap(pkg = "com.miui.home"); r.advance(5000)
         assertEquals(RunState.Resting, r.state.value)
         assertNull(StateMachine.reduce(RunState.ManualPaused, RunEvent.AutoResume))
     }
@@ -250,7 +271,7 @@ class GuardTest {
 
     @Test fun `ignore page type still pauses when not in the app or screen state is wrong`() {
         fun v(s: GuardSnapshot) = GuardEvaluator.evaluate(s.copy(ignorePageType = true), config)
-        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = "com.tencent.mm")))
+        assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = "com.miui.home")))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.LEFT_APP), v(snap(pkg = null)))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.LANDSCAPE), v(snap(landscape = true)))
         assertEquals(GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF), v(snap(screenOn = false)))
@@ -283,7 +304,7 @@ class GuardTest {
 
     @Test fun `other pause reasons are still immediate`() {
         val r = Rig(config)
-        r.snapshot = snap(pkg = "com.tencent.mm")
+        r.snapshot = snap(pkg = "com.miui.home")
         r.advance(800)
         assertEquals(RunState.AutoPaused(AutoPauseReason.LEFT_APP), r.state.value)
     }

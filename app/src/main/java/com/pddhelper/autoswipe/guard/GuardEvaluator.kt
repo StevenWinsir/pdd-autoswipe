@@ -2,9 +2,15 @@ package com.pddhelper.autoswipe.guard
 
 import com.pddhelper.autoswipe.state.AutoPauseReason
 
-/** 守卫配置。拼多多包名做成可配置项（2.3）；无障碍 XML 里的包名过滤仍是静态的，改包名要同步改 XML。 */
+/**
+ * 守卫配置。v1.1：支持任意视频 App——前台只要不是“非视频界面”（本应用、桌面/启动器、系统界面）就视为可上滑；
+ * 页面类型识别（视频页/直播间等）只对拼多多（[targetPackage]）有意义，其他 App 一律不做页面识别。
+ */
 data class GuardConfig(
+    /** 页面识别、校准、滚动介入推断所针对的 App（拼多多）。 */
     val targetPackage: String = "com.xunmeng.pinduoduo",
+    /** 这些包在前台时不算“视频 App”：本应用、系统界面、常见桌面。设备上的默认桌面由环境另行解析（见 GuardSnapshot.foregroundIsHome）。 */
+    val excludedPackages: Set<String> = DEFAULT_EXCLUDED,
     /** 用户介入后的自动暂停时长（秒，2.4：8～15 s，可配置）。 */
     val interventionHoldS: com.pddhelper.autoswipe.engine.gesture.DoubleRange =
         com.pddhelper.autoswipe.engine.gesture.DoubleRange(8.0, 15.0),
@@ -16,7 +22,17 @@ data class GuardConfig(
     /** 自己的手势结束后这段时间内的滚动事件视为自己造成的（翻页动画与内容刷新）。 */
     val selfScrollGraceMs: Long = 2000,
     val pageRules: PageRules = PageRules(),
-)
+) {
+    companion object {
+        val DEFAULT_EXCLUDED: Set<String> = setOf(
+            "com.pddhelper.autoswipe", "com.android.systemui", "android",
+            "com.miui.home", "com.mi.android.globallauncher", "com.android.launcher", "com.android.launcher3",
+            "com.google.android.apps.nexuslauncher", "com.huawei.android.launcher", "com.hihonor.android.launcher",
+            "com.oppo.launcher", "com.android.launcher2", "com.vivo.launcher", "com.bbk.launcher2",
+            "com.sec.android.app.launcher", "com.realme.launcher", "net.oneplus.launcher", "com.oneplus.launcher",
+        )
+    }
+}
 
 /** 一次环境采样。字段为 null 表示"取不到"，一律按不确定处理（暂停）。 */
 data class GuardSnapshot(
@@ -29,6 +45,8 @@ data class GuardSnapshot(
     val page: PageClassification?,
     /** “忽略页面类型”（用户设置）：不论视频页/直播间/商品/搜索/支付/弹窗/未识别，一律不因页面类型暂停。 */
     val ignorePageType: Boolean = false,
+    /** 前台是设备默认桌面（由环境通过 PackageManager 解析）。 */
+    val foregroundIsHome: Boolean = false,
 )
 
 sealed interface GuardVerdict {
@@ -40,16 +58,23 @@ sealed interface GuardVerdict {
 object GuardEvaluator {
     fun evaluate(s: GuardSnapshot, config: GuardConfig): GuardVerdict = when {
         !s.screenOn || s.locked -> GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF)
-        s.foregroundPackage != config.targetPackage -> GuardVerdict.Pause(AutoPauseReason.LEFT_APP)
+        !isVideoApp(s, config) -> GuardVerdict.Pause(AutoPauseReason.LEFT_APP)
         s.landscape -> GuardVerdict.Pause(AutoPauseReason.LANDSCAPE)
         else -> {
-            // 用户选择“忽略页面类型”：页面类型完全不参与判断（前台是拼多多、竖屏、亮屏仍然是前提）
-            if (s.ignorePageType) GuardVerdict.Ok
+            // 用户选择“忽略页面类型”：页面类型完全不参与判断（前台是视频 App、竖屏、亮屏仍然是前提）
+            // 非拼多多的 App 没有页面识别规则，同样不做页面判断。
+            if (s.ignorePageType || s.foregroundPackage != config.targetPackage) GuardVerdict.Ok
             else {
                 val kind = s.page?.kind ?: PageKind.UNKNOWN
                 kind.pauseReason?.let { GuardVerdict.Pause(it) } ?: GuardVerdict.Ok
             }
         }
+    }
+
+    /** 前台是否算“视频 App”：取不到包名、本应用、系统界面、桌面都不算（不确定即暂停）。 */
+    fun isVideoApp(s: GuardSnapshot, config: GuardConfig): Boolean {
+        val pkg = s.foregroundPackage ?: return false
+        return !s.foregroundIsHome && pkg !in config.excludedPackages
     }
 
     /** 需要"提醒"（震动）的原因：页面类，而非离开/灭屏这类用户自己造成的。 */

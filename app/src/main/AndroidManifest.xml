@@ -12,6 +12,14 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 注意：按项目边界，不申请任何网络权限（INTERNET / ACCESS_NETWORK_STATE 等） -->
 
+    <!-- 只用于识别“桌面/启动器”是否在前台（包可见性）；不读取其他应用的任何内容 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
+
     <application
         android:name=".PddApp"
         android:allowBackup="false"
