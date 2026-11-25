@@ -166,7 +166,7 @@ private fun RunControlCard(
     Card {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("运行控制", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("点“开始”后切换到拼多多视频页即可；离开拼多多或进入非视频页会自动暂停。", style = MaterialTheme.typography.bodySmall)
+            Text("点“开始”后切换到任意视频 App（拼多多、抖音、快手、B 站等）的视频页即可；回到桌面/本应用、灭屏、横屏会自动暂停。拼多多另有页面识别。", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onStart, enabled = canStart) { Text("开始") }
                 if (runState == RunState.ManualPaused) Button(onClick = onResume) { Text("继续") }

@@ -8,7 +8,7 @@ enum class FaultReason(val label: String) {
 
 /** 自动暂停原因（由第 4 轮的守卫模块触发）。 */
 enum class AutoPauseReason(val label: String) {
-    LEFT_APP("已离开拼多多"),
+    LEFT_APP("已离开视频应用"),
     NOT_VIDEO_PAGE("当前不是视频页"),
     LIVE_ROOM("直播间"),
     PRODUCT_PAGE("商品页"),
