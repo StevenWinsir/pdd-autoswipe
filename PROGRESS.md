@@ -377,3 +377,40 @@
   4. 使用说明/隐私文案同步更新，`Disclaimer.VERSION` 升到 2，升级后需重新确认一次（因为服务现在能收到所有 App 的事件通知）。
 - 取舍：仍暂停的情况不变（灭屏/锁屏、横屏、用户真实触摸、手势失败）；在非视频 App（如微信聊天页）开始运行也会上滑——用户自己决定在哪个 App 开始。输入法在前台时包名是输入法本身，会被当作“视频 App”，但一般不会在刷视频时弹键盘。
 - 测试：新增“任意视频 App 放行/桌面与系统界面算离开”，旧用例中把微信包名当“其他 App”的改为桌面包名。真机上抖音/快手等待验证。
+
+## 第 7 轮：引擎骨架重构（行为不变，v1.2.0，2026-12-05）
+
+**目标**（`handoff_unified.md` 第 5 节）：搭好“引擎 + 规则”的骨架，用新引擎跑出与 v1.1.0 完全一致的上滑行为；不加任何点击能力。
+
+**新增模块**
+- `rules/`：规则数据模型（Schema v1）、`RuleParser`（解析 + 校验）、`RuleRepository`（读取 `assets/rules/`，按前台包名选规则）。解析用 kotlinx-serialization-json 的 `JsonElement` 树**手工遍历**（不用编译器插件/反射）：所有错误一次性列出并带字段路径（如 `scenes[1].match.any[1].exists.textRegex`），R8 不需要额外规则。校验覆盖 2.4 的全部检查项（schema、id 唯一、场景/方案引用存在、正则可编译、空选择器、任务至少一个场景、包名非空且不含系统界面/桌面/本应用）；本轮不支持的动作/条件/字段（tap、popups、counter、region、budget……）**明确报“暂不支持（第 N 轮）”**，不静默忽略；以 `_` 开头的键视为注释。
+- `automation/perception/`：`UiNode`（新增 viewId、可见、路径，文字上限 120）、`UiWindow`、`ScreenSnapshot`（前台包名、Activity、屏幕尺寸；**节点树按需采集并缓存**）、`CaptureLimits`（默认 30 层/1500 节点，可在规则 `defaults.capture` 调整）、`SnapshotFingerprint`（文字集合 + 可点击边界的 FNV 哈希，与节点顺序无关）、`SnapshotJson`（夹具/第 10 轮采样导出共用的格式）。
+- `automation/selector/`、`automation/scene/`：选择器求值（id 后缀匹配 `*:id/x`、text/textAny/textContains/textRegex、desc/descRegex、cls 后缀、布尔标记）、`learned:pdd_video` 预设（= v1 `PageClassifier` + 校准规则，作用于主窗口根节点）、`SceneMatcher`（优先级从高到低、短路求值、同级歧义报告）。
+- `automation/action/`：`Actuator`（`SwipeActuator` 泛化，本轮 swipe + back）、`SwipeFeed`（v1 停留/偶发行为/手势重试逻辑**原样搬入**）、`ActionExecutor`（swipeFeed / wait / back）。
+- `automation/runner/`：`RunBudget`（v1 会话/休息/总上限/“只在运行中计时”逻辑**原样拆出**）、`AppRunner`（按 2.2 的顺序循环：闸门 → 快照 → 前台/选规则 → 弹窗（空实现）→ 场景 → 动作 → 看门狗（空实现）；暴露 `RunContext`）。`automation/popup/`、`automation/recovery/` 为空实现接口。
+
+**改造**
+- `Scheduler` 变成 `RunBudget + SwipeFeed` 的薄组合（v1 单测原样通过）；`SchedulerController` 改为加载内置规则并启动 `AppRunner`（规则加载/校验失败时不能开始，并显示原因）。
+- `NodeCapture` 统一输出 `UiNode`，旧 `toLite` 改为“按 v1 限量采集后转换”（遍历顺序、计数、40 字截断与 v1 完全一致），守卫与页面校准行为不变。
+- 无障碍配置加 `flagReportViewIds`；`SwipeAccessibilityService` 记录最近窗口状态事件的类名（Activity）。新增 `AccessibilitySnapshotProvider`（只遍历前台 App 自己的窗口，活动窗口优先）；`AccessibilitySwipeActuator` → `AccessibilityActuator`（加返回键，同样先过守卫发前确认）。桌面包名解析抽成 `HomePackages`（守卫与快照共用、进程内缓存）。
+- 内置规则：`builtin.any_video`（`*`，无条件 `swipeFeed`，不遍历节点树）、`builtin.pdd_video`（`any_page`=开启“忽略页面类型”时一律上滑且不遍历节点树 → `video_feed`=`learned:pdd_video` → `other_page` 兜底；采集限量沿用 v1 的 14/600）。
+
+**为什么“行为不变”成立**
+1. **上滑节奏逐毫秒一致**：`AppRunner` 执行完动作立即进入下一轮（swipeFeed 的停留就是节奏），只有空转（前台不是任何规则的目标）时才等 `tickMs`；空转与 `wait` 用**单独的随机流**，不消耗上滑的随机数。快照/场景识别不消耗随机数。
+2. **暂停仍完全由守卫负责**：页面类型（直播间/商品/支付/弹窗/未识别）、离开视频 App、横屏、灭屏、用户触摸的裁决代码一行未改；拼多多规则在非视频页命中 `other_page`（同样进入停留），滑动前由守卫最终确认，与 v1 的 `preSwipeCheck` 完全相同。第 9 轮再把页面类型移交场景识别。
+3. **规则逐轮按前台包名选取**：运行中从抖音切到拼多多，下一轮即换规则；swipeFeed 实例（停留历史、随机流）全程同一份。
+
+**测试**：233/233（旧 196 项**一项未改**，新增 37 项）。
+- `EngineEquivalenceTest`：测试源码里放了一份**逐字冻结**的 v1.1.0 `Scheduler`（`LegacySchedulerV1`）作参照，与“`AppRunner` + 真实内置规则文件”在同一虚拟时间轴上完整跑一次运行（多次会话/休息、到达总上限、手动暂停 70 s、手势取不到/忙/被取消后的重试与自动暂停恢复），逐项比较手势时刻与种类、每轮停留时长与偶发行为、会话/休息日志、最终统计与状态：任意视频规则 × 2 组参数 × 3 个种子、拼多多规则（视频页/直播间交替、忽略页面类型）、运行中在抖音与拼多多之间切换，**全部完全一致**。做过反向验证：故意让引擎每轮多等一次，3 项全部失败。
+- `RuleParserTest`（16）：合法样例；内置规则合法；缺字段/正则错误/引用不存在的场景/多处错误一次列出（带路径）；暂不支持的字段；系统包名；id 重复；空选择器/未知预设；方案引用；数值范围。
+- `SceneFixtureTest`：夹具框架 `src/test/resources/fixtures/<规则id>/<场景>_<序号>.json`（`none_<n>` = 应为未知）；拼多多夹具上 `learned:pdd_video` 与 v1 守卫的页面识别结论一致；忽略页面类型/任意视频规则**不遍历节点树**；选择器各字段正反例；快照 JSON 往返；指纹。
+- `AppRunnerTest`：前台无规则只空转（500～900 ms）、逐轮选规则与日志格式、wait/back 顺序与返回失败暂停、空转中到达总上限、暂停时不采样。
+
+**调试日志**：每轮一行 `tick rule=<规则> scene=<场景> capture=<采集耗时>ms nodes=<节点数>[+=被截断] match=<本轮识别耗时>ms`；节点树未采集时为 `capture=- nodes=-`（任意视频规则、忽略页面类型）；采集超过 150 ms 带 `SLOW`。前台无规则时为 `tick fg=<包名> rule=- scene=-`。
+
+**未做/待验证**
+- **真机验收待做**：抖音/快手/拼多多视频页各跑 15 分钟、暂停/恢复/休息/定时停止；采集耗时 90% < 100 ms（看日志里 `capture=`，只有拼多多且未开“忽略页面类型”时才采集）。本地模拟器上装的是正式签名的 v1.0.7，debug 包签名不同无法覆盖安装，本轮未做模拟器冒烟。
+- `windowStateChanged` 提前唤醒下一轮（2.2）未做：本轮空转只发生在前台不是视频 App 时（此时守卫已暂停），没有必要。
+- `swipeFeed` 的内联停留区间（`dwellS`）报“暂不支持”，只支持引用方案名。
+- 显示名称、`Disclaimer.VERSION`、无障碍服务描述未改（第 8 轮开始点击时再改）。
+

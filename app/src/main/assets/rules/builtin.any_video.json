@@ -1,0 +1,18 @@
+{
+  "_comment": "v1.1 行为：任意视频 App（抖音、快手、B 站、小红书、视频号……）一律拟人上滑。前台是否算“视频 App”（本应用、桌面、系统界面除外）、灭屏、横屏、用户触摸等暂停仍由全局守卫负责。",
+  "schema": 1,
+  "id": "builtin.any_video",
+  "name": "任意视频 App",
+  "version": "1.2.0",
+  "packages": ["*"],
+  "tasks": [
+    { "id": "feed", "name": "刷视频", "scenes": ["video_feed"] }
+  ],
+  "scenes": [
+    {
+      "id": "video_feed",
+      "_comment": "无 match = 无条件命中；不遍历节点树（与 v1.1 一致）。",
+      "actions": [ { "swipeFeed": {} } ]
+    }
+  ]
+}

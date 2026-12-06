@@ -42,7 +42,7 @@ class AccessibilityGuardEnvironment(
                     val rootPkg = root.packageName?.toString()
                     val eventPkg = SwipeAccessibilityService.lastEventPackage
                     pkg = if (eventPkg == null || eventPkg == rootPkg) rootPkg else null
-                    isHome = pkg != null && pkg in homePackages()
+                    isHome = pkg != null && pkg in HomePackages.get(service)
                     // 忽略页面类型时连节点树都不遍历：省电，也彻底避开页面识别的误判
                     if (pkg == config.targetPackage && !landscape && !ignorePageType) {
                         val rules = config.pageRules.copy(learned = AppData.settings.value.learnedRule)
@@ -55,12 +55,15 @@ class AccessibilityGuardEnvironment(
         }
         return GuardSnapshot(screenOn, locked, landscape, pkg, page, ignorePageType, isHome)
     }
+}
 
-    private var homeCache: Set<String>? = null
+/** 设备上所有桌面（启动器）的包名；进程内只解析一次（守卫与快照共用）。 */
+object HomePackages {
+    @Volatile
+    private var cache: Set<String>? = null
 
-    /** 设备上所有桌面（启动器）的包名；只在本机解析一次。 */
-    private fun homePackages(): Set<String> = homeCache ?: try {
+    fun get(service: AccessibilityService): Set<String> = cache ?: try {
         val i = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
         service.packageManager.queryIntentActivities(i, 0).map { it.activityInfo.packageName }.toSet()
-    } catch (_: RuntimeException) { emptySet() }.also { homeCache = it }
+    } catch (_: RuntimeException) { emptySet() }.also { if (it.isNotEmpty()) cache = it } // 解析失败不缓存，下次重试
 }

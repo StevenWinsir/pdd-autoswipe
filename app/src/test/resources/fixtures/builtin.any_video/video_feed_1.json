@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "foregroundPackage": "com.ss.android.ugc.aweme",
+  "activity": "com.ss.android.ugc.aweme.main.MainActivity",
+  "screen": [1080, 2400],
+  "windows": [
+    {
+      "id": 7, "type": 1, "layer": 2, "pkg": "com.ss.android.ugc.aweme", "active": true, "bounds": [0, 0, 1080, 2400],
+      "root": {
+        "cls": "android.widget.FrameLayout", "bounds": [0, 0, 1080, 2400],
+        "children": [
+          { "cls": "androidx.viewpager.widget.ViewPager", "bounds": [0, 0, 1080, 2400], "flags": "S" }
+        ]
+      }
+    }
+  ]
+}

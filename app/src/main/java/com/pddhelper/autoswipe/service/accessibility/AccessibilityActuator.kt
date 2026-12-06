@@ -1,19 +1,23 @@
 package com.pddhelper.autoswipe.service.accessibility
 
+import android.accessibilityservice.AccessibilityService
+import com.pddhelper.autoswipe.automation.action.Actuator
 import com.pddhelper.autoswipe.engine.gesture.GestureResult
 import com.pddhelper.autoswipe.engine.gesture.Pt
 import com.pddhelper.autoswipe.overlay.OverlayZones
 import com.pddhelper.autoswipe.engine.gesture.ScreenArea
 import com.pddhelper.autoswipe.engine.gesture.SwipePlan
-import com.pddhelper.autoswipe.engine.scheduler.SwipeActuator
 import com.pddhelper.autoswipe.engine.scheduler.SwipeKind
 import com.pddhelper.autoswipe.engine.scheduler.SwipePlanner
 
 /**
- * 调度器的真实执行器：取无障碍服务实例 → 取当前窗口可用区域 → 生成方案 → 分发。
- * 任何一环取不到都返回 null（调度器据此暂停，"不确定就不滑"）。
+ * 引擎的真实执行器（第 7 轮由 `AccessibilitySwipeActuator` 泛化而来）。
+ *
+ * 滑动：取无障碍服务实例 → 取当前窗口可用区域 → 生成方案 → 分发（逻辑与 v1 相同）。
+ * 任何一环取不到都返回 null（引擎据此暂停，"不确定就不滑"）。
+ * 返回：同样先过守卫的发前确认，再发全局返回键。点按/回桌面/拉起 App 在第 8 轮加入（点击必经安全闸门）。
  */
-class AccessibilitySwipeActuator(
+class AccessibilityActuator(
     private val planner: SwipePlanner,
     /** 发前最终确认（第 4 轮守卫）；返回 false 即不滑（守卫已发出自动暂停）。 */
     private val gate: () -> Boolean = { true },
@@ -22,7 +26,7 @@ class AccessibilitySwipeActuator(
     /** 失败/降级原因（给界面与日志）。每次成功滑动后调用 [onOk]。 */
     private val onIssue: (String) -> Unit = {},
     private val onOk: () -> Unit = {},
-) : SwipeActuator {
+) : Actuator {
     override suspend fun swipe(kind: SwipeKind): GestureResult? {
         val svc = SwipeAccessibilityService.instance ?: return fail("无障碍服务实例为空（服务未连接）")
         if (!gate()) return fail("发前确认未通过（守卫判定暂停或处于用户介入暂停期）")
@@ -45,6 +49,14 @@ class AccessibilitySwipeActuator(
             else -> Unit
         }
         return r
+    }
+
+    override suspend fun back(): Boolean {
+        val svc = SwipeAccessibilityService.instance ?: run { onIssue("无障碍服务实例为空（服务未连接）"); return false }
+        if (!gate()) { onIssue("发前确认未通过（守卫判定暂停或处于用户介入暂停期）"); return false }
+        val ok = svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        if (!ok) onIssue("返回键被系统拒绝")
+        return ok
     }
 
     private fun fail(msg: String): GestureResult? { onIssue(msg); return null }

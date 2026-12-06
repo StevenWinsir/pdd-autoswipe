@@ -72,10 +72,11 @@ object GuardEvaluator {
     }
 
     /** 前台是否算“视频 App”：取不到包名、本应用、系统界面、桌面都不算（不确定即暂停）。 */
-    fun isVideoApp(s: GuardSnapshot, config: GuardConfig): Boolean {
-        val pkg = s.foregroundPackage ?: return false
-        return !s.foregroundIsHome && pkg !in config.excludedPackages
-    }
+    fun isVideoApp(s: GuardSnapshot, config: GuardConfig): Boolean = isVideoApp(s.foregroundPackage, s.foregroundIsHome, config)
+
+    /** 同上，供规则引擎判断通配规则（`*`）是否适用。 */
+    fun isVideoApp(pkg: String?, isHome: Boolean, config: GuardConfig): Boolean =
+        pkg != null && !isHome && pkg !in config.excludedPackages
 
     /** 需要"提醒"（震动）的原因：页面类，而非离开/灭屏这类用户自己造成的。 */
     fun needsAlert(reason: AutoPauseReason): Boolean = when (reason) {

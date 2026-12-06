@@ -50,4 +50,13 @@
 - 发布签名从环境变量（`PDD_KEYSTORE_FILE`、`PDD_KEYSTORE_PASSWORD`、`PDD_KEY_ALIAS`、`PDD_KEY_PASSWORD`）或根目录 `keystore.properties`（`storeFile/storePassword/keyAlias/keyPassword`，已 `.gitignore`）读取；都没有时 release 产出**未签名**包。密钥库不进仓库，丢失将无法覆盖升级，请自行备份。
 - CI（`.github/workflows/ci.yml`）：单元测试 + debug/release(R8) 构建 + 无网络权限检查；配置了仓库 Secrets `PDD_KEYSTORE_BASE64`、`PDD_KEYSTORE_PASSWORD`、`PDD_KEY_ALIAS`、`PDD_KEY_PASSWORD` 时产出并验证已签名 APK。
 
-更多设计与分轮记录见 `handoff_pinduoduo.md`、`PROGRESS.md`。
+## 引擎与规则（v1.2 起）
+
+上滑能力改由“通用自动任务引擎 + 规则文件”驱动（交接书 `handoff_unified.md`）：引擎每一轮“看一眼屏幕 → 认出场景 → 做该场景的动作”，每个 App 的玩法写成 `app/src/main/assets/rules/` 下的一份 JSON。v1.2 只有两份内置规则，行为与 v1.1 一致：
+
+- `builtin.any_video`：任意视频 App，`swipeFeed`（拟人上滑 + 停留节奏）。
+- `builtin.pdd_video`：拼多多，视频页用页面校准学到的规则识别；页面类型暂停仍按“忽略页面类型”开关由守卫裁决。
+
+目前支持的规则字段：动作 `swipeFeed` / `wait` / `back`，条件 `all` / `any` / `not` / `exists` / `activity`，选择器的 id / 文字 / 描述 / 类名 / 布尔标记与 `preset: learned:pdd_video`；点击、弹窗拦截、恢复阶梯、多 App 编排在后续版本加入（规则里写了会被明确报“暂不支持”）。打开调试日志可以看到每一轮的 `tick rule=… scene=… capture=…ms nodes=…`。
+
+更多设计与分轮记录见 `handoff_unified.md`、`handoff_pinduoduo.md`、`PROGRESS.md`。

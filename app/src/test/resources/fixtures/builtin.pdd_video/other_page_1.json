@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "foregroundPackage": "com.xunmeng.pinduoduo",
+  "screen": [1080, 2400],
+  "windows": [
+    {
+      "id": 12, "type": 1, "layer": 3, "pkg": "com.xunmeng.pinduoduo", "active": true, "bounds": [0, 0, 1080, 2400],
+      "root": {
+        "cls": "android.widget.FrameLayout", "bounds": [0, 0, 1080, 2400],
+        "children": [
+          { "cls": "android.widget.TextView", "text": "直播中", "bounds": [40, 100, 300, 160] },
+          { "cls": "android.widget.TextView", "text": "关注主播", "bounds": [700, 100, 1000, 160], "flags": "C" },
+          { "cls": "android.view.SurfaceView", "bounds": [0, 0, 1080, 2400] }
+        ]
+      }
+    }
+  ]
+}
