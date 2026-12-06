@@ -24,7 +24,7 @@ data class NotificationModel(
             }
             var base = "方案：$profileName · 已上滑 ${stats.swipes} 次"
             // "无法执行手势"：把具体原因直接放进通知，不用切回本应用就能看到
-            if (state is RunState.AutoPaused && state.reason == com.pddhelper.autoswipe.state.AutoPauseReason.GESTURE_UNAVAILABLE && issue != null) {
+            if (state is RunState.AutoPaused && state.reason.showsDetail && issue != null) {
                 base += "\n原因：$issue"
             }
             val text = if (active && !overlayEnabled) "$base\n悬浮窗已关闭，屏幕可能熄灭" else base

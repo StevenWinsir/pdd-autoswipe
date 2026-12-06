@@ -141,6 +141,14 @@ class ScreenSnapshot(
             ?.root
     }
 
+    @Volatile
+    private var indexed: NodeIndex? = null
+
+    /** 节点扁平索引（父子关系、子树范围）；首次调用时建立并缓存（第 8 轮）。 */
+    @Synchronized
+    fun index(limits: CaptureLimits = CaptureLimits.DEFAULT): NodeIndex =
+        indexed ?: NodeIndex(windows(limits).windows).also { indexed = it }
+
     /** 所有已采集窗口的全部节点。 */
     fun allNodes(limits: CaptureLimits = CaptureLimits.DEFAULT): Sequence<UiNode> =
         windows(limits).windows.asSequence().mapNotNull { it.root }.flatMap { it.walk() }

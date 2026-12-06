@@ -1,0 +1,157 @@
+{
+ "_expect": {
+  "form": "WINDOW",
+  "window": 2,
+  "path": "0/3"
+ },
+ "format": 1,
+ "foregroundPackage": "com.example.video.lite",
+ "screen": [
+  1080,
+  2400
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "type": 1,
+   "layer": 0,
+   "pkg": "com.example.video.lite",
+   "active": true,
+   "bounds": [
+    0,
+    0,
+    1080,
+    2400
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     0,
+     1080,
+     2400
+    ],
+    "children": [
+     {
+      "cls": "androidx.viewpager2.widget.ViewPager2",
+      "bounds": [
+       0,
+       0,
+       1080,
+       2400
+      ],
+      "flags": "S"
+     },
+     {
+      "cls": "android.widget.ImageView",
+      "bounds": [
+       980,
+       60,
+       1060,
+       140
+      ],
+      "flags": "C"
+     },
+     {
+      "cls": "android.widget.ImageView",
+      "bounds": [
+       960,
+       1000,
+       1060,
+       1100
+      ],
+      "flags": "C"
+     },
+     {
+      "cls": "android.widget.TextView",
+      "desc": "点赞",
+      "bounds": [
+       960,
+       1200,
+       1060,
+       1300
+      ],
+      "flags": "C"
+     },
+     {
+      "cls": "android.widget.TextView",
+      "desc": "评论",
+      "bounds": [
+       960,
+       1400,
+       1060,
+       1500
+      ],
+      "flags": "C"
+     }
+    ]
+   }
+  },
+  {
+   "id": 2,
+   "type": 1,
+   "layer": 1,
+   "pkg": "com.example.video.lite",
+   "active": true,
+   "bounds": [
+    90,
+    700,
+    990,
+    1700
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     90,
+     700,
+     990,
+     1700
+    ],
+    "children": [
+     {
+      "cls": "android.widget.ImageView",
+      "bounds": [
+       90,
+       700,
+       990,
+       1300
+      ],
+      "flags": "C"
+     },
+     {
+      "cls": "android.widget.TextView",
+      "text": "恭喜获得新人红包",
+      "bounds": [
+       140,
+       1320,
+       940,
+       1400
+      ]
+     },
+     {
+      "cls": "android.widget.Button",
+      "text": "立即领取",
+      "bounds": [
+       240,
+       1500,
+       840,
+       1620
+      ],
+      "flags": "C"
+     },
+     {
+      "cls": "android.widget.ImageView",
+      "id": "com.example:id/iv_close",
+      "bounds": [
+       920,
+       710,
+       980,
+       770
+      ],
+      "flags": "C"
+     }
+    ]
+   }
+  }
+ ]
+}

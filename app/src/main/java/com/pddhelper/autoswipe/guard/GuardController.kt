@@ -25,7 +25,7 @@ fun interface GuardAlert {
  * - 运行中且条件不满足 → AutoPause(原因)；自动暂停中原因变了 → 更新原因。
  * - 自动暂停中，条件连续 N 次满足且用户介入暂停期已过 → AutoResume。
  * - 手动暂停/休息中不碰：状态机本身拒绝对它们的自动事件，因此手动暂停不会被自动恢复。
- * - "无法执行手势"（GESTURE_UNAVAILABLE）的暂停不自动恢复：这是"不确定"，交给用户。
+ * - "无法执行手势"、"安全闸门已拦截"、"点击过于频繁"（[AutoPauseReason.sticky]）的暂停不自动恢复，也不被别的原因覆盖：交给用户。
  * - 自动暂停中只做轻量采样；手动暂停/休息/其它状态完全不采样，省 CPU。
  */
 class GuardController(
@@ -111,7 +111,7 @@ class GuardController(
             }
             GuardVerdict.Ok -> {
                 unknownStreak = 0
-                if (paused == null || paused.reason == AutoPauseReason.GESTURE_UNAVAILABLE) return
+                if (paused == null || paused.reason.sticky) return
                 if (clock.nowMs() < holdUntilMs) { okStreak = 0; return }
                 if (++okStreak >= config.resumeStableTicks) {
                     okStreak = 0
@@ -125,7 +125,7 @@ class GuardController(
         val s = state.value
         val changed = when {
             s == RunState.Running -> dispatch(RunEvent.AutoPause(reason))
-            s is RunState.AutoPaused && s.reason != reason && s.reason != AutoPauseReason.GESTURE_UNAVAILABLE ->
+            s is RunState.AutoPaused && s.reason != reason && !s.reason.sticky ->
                 dispatch(RunEvent.AutoPause(reason))
             else -> false
         }

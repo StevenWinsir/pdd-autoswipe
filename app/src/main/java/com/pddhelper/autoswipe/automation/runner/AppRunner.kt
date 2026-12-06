@@ -2,9 +2,11 @@ package com.pddhelper.autoswipe.automation.runner
 
 import com.pddhelper.autoswipe.automation.action.ActionExecutor
 import com.pddhelper.autoswipe.automation.action.ActionOutcome
+import com.pddhelper.autoswipe.automation.action.ExecContext
 import com.pddhelper.autoswipe.automation.perception.ScreenSnapshot
 import com.pddhelper.autoswipe.automation.perception.SnapshotProvider
 import com.pddhelper.autoswipe.automation.popup.PopupInterceptor
+import com.pddhelper.autoswipe.automation.popup.PopupOutcome
 import com.pddhelper.autoswipe.automation.recovery.Recovery
 import com.pddhelper.autoswipe.automation.scene.MatchEnv
 import com.pddhelper.autoswipe.automation.scene.SceneMatcher
@@ -31,9 +33,10 @@ data class RunContext(
  * 1. 闸门：全局状态不是"运行中"就挂起（暂停时间不计入会话/总上限）；
  * 2. 采集快照（前台包名、Activity；节点树按需采集）；
  * 3. 前台检查：选不到规则 → 恢复阶梯（本轮空实现）并空转；
- * 4. 弹窗拦截（本轮空实现）；
+ * 4. 弹窗拦截第 1 层：App 专属弹窗（第 8 轮），命中即处理、本轮结束；
  * 5. 场景识别：取优先级最高的命中，歧义写日志；
- * 6. 执行场景动作（swipeFeed 的停留就在这里，长动作期间仍受闸门约束）；
+ *    之后是弹窗拦截第 2、3 层与未知弹窗（全局弹窗库 →"×"启发式），本轮场景自己会点击时让路；
+ * 6. 执行场景动作（swipeFeed 的停留就在这里，长动作期间仍受闸门约束；tap 找不到目标则空转一个间隔）；
  * 7. 喂看门狗（本轮空实现）。
  *
  * 规则按前台包名逐轮选取（第 7 轮的"只跑当前 App"）：用户在运行中从抖音切到拼多多，下一轮就换成拼多多规则，
@@ -82,20 +85,29 @@ class AppRunner(
             snap?.let { recovery.onForeignForeground(it) }
             return idle(rule)
         }
-        if (popups.intercept(snap, rule)) return true
+        val e = env(rule)
+        afterPopup(popups.appPopups(snap, rule, e), rule)?.let { return it }
 
         val task = rule.defaultTask
-        val e = env(rule)
         val m = SceneMatcher.match(snap, rule.scenesOf(task), e)
         _context.value = RunContext(rule.id, rule.name, task.id, m.scene?.id)
         log.log(describe(snap, rule, m.scene?.id, clock.nowMs() - t0) + if (m.ambiguous.isNotEmpty()) " ambiguous=${m.ambiguous}" else "")
+        afterPopup(popups.genericPopups(snap, rule, m.scene, e), rule)?.let { return it }
         val scene = m.scene ?: run {
             recovery.onUnknownScene(snap, rule)
             return idle(rule)
         }
-        val outcome = executor.execute(scene.actions, budget)
+        val outcome = executor.execute(scene.actions, budget, ExecContext(rule, snap, snapshots))
         if (outcome == ActionOutcome.DONE) recovery.onProgress(snap, rule, scene.id)
+        if (outcome == ActionOutcome.NOT_FOUND) return idle(rule)
         return handle(outcome)
+    }
+
+    /** 弹窗处理后：处理了 → 等一个间隔再看（让弹窗关闭动画走完）；被拦截/失败 → 回到循环顶部等待恢复；没有 → null 继续。 */
+    private suspend fun afterPopup(o: PopupOutcome, rule: Rule): Boolean? = when (o) {
+        PopupOutcome.NONE -> null
+        PopupOutcome.HANDLED -> idle(rule)
+        PopupOutcome.STOPPED -> true
     }
 
     /** 没有可执行的动作：等一个随机间隔再看（只在运行中计时，会话/总上限到点照常处理）。 */
@@ -116,7 +128,7 @@ class AppRunner(
         ActionOutcome.TERMINATED -> false
         ActionOutcome.TOTAL_END -> { budget.finishTotal(); false }
         ActionOutcome.SESSION_END -> budget.rest()
-        ActionOutcome.DONE, ActionOutcome.INTERRUPTED -> true
+        ActionOutcome.DONE, ActionOutcome.INTERRUPTED, ActionOutcome.NOT_FOUND -> true
     }
 
     /** 调试日志（第 7 轮验收）：每一轮的 场景 id + 采集耗时 + 节点数。 */

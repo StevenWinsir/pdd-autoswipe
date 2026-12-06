@@ -1,13 +1,16 @@
 package com.pddhelper.autoswipe.automation.selector
 
 import com.pddhelper.autoswipe.automation.perception.CaptureLimits
+import com.pddhelper.autoswipe.automation.perception.NodeIndex
 import com.pddhelper.autoswipe.automation.perception.ScreenSnapshot
 import com.pddhelper.autoswipe.automation.perception.UiNode
+import com.pddhelper.autoswipe.automation.popup.PopupDetector
 import com.pddhelper.autoswipe.guard.PageClassifier
 import com.pddhelper.autoswipe.guard.PageKind
 import com.pddhelper.autoswipe.guard.PageRules
 import com.pddhelper.autoswipe.rules.RuleContext
 import com.pddhelper.autoswipe.rules.Selector
+import kotlin.math.hypot
 
 /**
  * 页面级预设（`preset: learned:<名称>`）的求值：给出快照，回答"是不是这种页面"。
@@ -21,22 +24,102 @@ fun interface PresetResolver {
     }
 }
 
+/** 点击目标：一个节点，或（坐标兜底时）一个屏幕点（像素）。 */
+sealed interface TapTarget {
+    data class Node(val entry: NodeIndex.Entry) : TapTarget
+    data class Point(val x: Double, val y: Double) : TapTarget
+}
+
 /**
- * 选择器求值（纯函数，交接书 2.4）。第 7 轮支持 id / 文字 / 描述 / 类名 / 布尔标记与 learned 预设；
- * 位置关系（nearest/inside/region…）在第 8 轮加入。只匹配可见节点。
+ * 选择器求值（纯函数，交接书 2.4）。只匹配可见节点。
+ *
+ * 求值顺序：`any`（依次尝试备选）→ 候选集（`preset: closeIcon` 时为"×"候选，否则全部节点）→
+ * 节点自身字段（id/文字/描述/类名/标记）→ 几何（`region` 中心点、`sizeMaxPct`）→ 结构（`inside` 祖先、`hasChild` 后代）→
+ * 排序（`nearest`：离参照控件由近到远）→ `index` 取第几个。`point` 不看控件，只在 [target] 里用作坐标兜底。
  */
 object SelectorEvaluator {
 
     /** 页面上是否存在命中 [s] 的节点。 */
     fun exists(s: Selector, snapshot: ScreenSnapshot, limits: CaptureLimits, presets: PresetResolver): Boolean {
         s.preset?.let { if (it.startsWith("learned:")) return presets.matches(it, snapshot, limits) }
-        return snapshot.allNodes(limits).any { matches(s, it) }
+        if (s.any != null) return s.any.any { exists(it, snapshot, limits, presets) }
+        return resolve(s, snapshot, limits).isNotEmpty()
     }
 
-    /** 所有命中 [s] 的节点（先序）。第 8 轮的 tap 用它定位控件。 */
+    /** 所有命中 [s] 的节点（按 2.4 的顺序排好，`index` 已生效）。 */
     fun find(s: Selector, snapshot: ScreenSnapshot, limits: CaptureLimits): List<UiNode> =
-        snapshot.allNodes(limits).filter { matches(s, it) }.toList()
+        resolve(s, snapshot, limits).map { it.node }
 
+    /**
+     * 命中的节点条目（排序后；给了 `index` 时至多一个）。[scope] 非空时只在其中找（全局弹窗库只在弹窗范围内找按钮）。
+     */
+    fun resolve(
+        s: Selector,
+        snapshot: ScreenSnapshot,
+        limits: CaptureLimits,
+        scope: ((NodeIndex.Entry) -> Boolean)? = null,
+    ): List<NodeIndex.Entry> {
+        if (s.any != null) {
+            for (alt in s.any) {
+                val r = resolve(alt, snapshot, limits, scope)
+                if (r.isNotEmpty()) return r
+            }
+            return emptyList()
+        }
+        if (s.point != null || s.preset?.startsWith("learned:") == true) return emptyList()
+        val index = snapshot.index(limits)
+        val ctx = Ctx(index, snapshot.screenWidth, snapshot.screenHeight)
+        val base = if (s.preset == Selector.PRESET_CLOSE_ICON) {
+            CloseIcon.candidates(index, ctx.w, ctx.h, PopupDetector.detect(snapshot, index))
+        } else {
+            index.entries
+        }
+        var hits = base.filter { (scope == null || scope(it)) && test(s, it, ctx) }
+        s.nearest?.let { ref ->
+            val refs = index.entries.filter { test(ref, it, ctx) }
+            if (refs.isEmpty()) return emptyList()
+            hits = hits.filter { h -> refs.none { it === h } }
+                .sortedBy { h -> refs.minOf { r -> hypot(h.centerX - r.centerX, h.centerY - r.centerY) } }
+        }
+        s.index?.let { i ->
+            val k = if (i < 0) hits.size + i else i
+            return if (k in hits.indices) listOf(hits[k]) else emptyList()
+        }
+        return hits
+    }
+
+    /** tap 的目标：先找控件；`any` 的备选依次尝试；`point` 换算成屏幕像素。找不到为 null。 */
+    fun target(s: Selector, snapshot: ScreenSnapshot, limits: CaptureLimits): TapTarget? {
+        if (s.any != null) return s.any.firstNotNullOfOrNull { target(it, snapshot, limits) }
+        s.point?.let { p ->
+            if (snapshot.screenWidth <= 0 || snapshot.screenHeight <= 0) return null
+            return TapTarget.Point(p.x / 100.0 * snapshot.screenWidth, p.y / 100.0 * snapshot.screenHeight)
+        }
+        return resolve(s, snapshot, limits).firstOrNull()?.let { TapTarget.Node(it) }
+    }
+
+    private class Ctx(val index: NodeIndex, val w: Int, val h: Int)
+
+    /** 单个节点是否满足选择器的全部字段（不含排序类的 nearest/index、备选 any）。 */
+    private fun test(s: Selector, e: NodeIndex.Entry, c: Ctx): Boolean {
+        if (!matches(s, e.node)) return false
+        s.region?.let { r ->
+            if (c.w <= 0 || c.h <= 0) return false
+            val x = e.centerX / c.w * 100
+            val y = e.centerY / c.h * 100
+            if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false
+        }
+        s.sizeMaxPct?.let { p ->
+            if (c.w <= 0) return false
+            val max = c.w * p / 100.0
+            if (e.node.width > max || e.node.height > max) return false
+        }
+        s.inside?.let { ref -> if (c.index.ancestors(e).none { test(ref, it, c) }) return false }
+        s.hasChild?.let { ref -> if (c.index.descendants(e).none { test(ref, it, c) }) return false }
+        return true
+    }
+
+    /** 节点自身字段（id/文字/描述/类名/布尔标记）。只匹配可见节点。 */
     fun matches(s: Selector, n: UiNode): Boolean {
         if (!n.visible) return false
         if (s.id != null && !idMatches(s.id, n.viewId)) return false

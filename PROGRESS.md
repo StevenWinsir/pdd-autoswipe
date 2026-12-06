@@ -414,3 +414,48 @@
 - `swipeFeed` 的内联停留区间（`dwellS`）报“暂不支持”，只支持引用方案名。
 - 显示名称、`Disclaimer.VERSION`、无障碍服务描述未改（第 8 轮开始点击时再改）。
 
+
+---
+
+## 第 8 轮：点击能力、安全闸门与弹窗拦截（v1.3.0，2026-12-06）
+
+**目标**（`handoff_unified.md` 第 5 节）：引擎能安全地点击，并能自动处理常见弹窗。
+
+**新增模块**
+- `automation/safety/ClickSafety`（2.8，规则无法关闭）：前台包名必须属于当前规则且不是系统界面/桌面/本应用（与规则校验共用 `RuleParser.isSystemPackage`），通配规则一律不点；目标必须在前台 App 的**应用窗口**里（系统窗口、其他包的窗口不点）；禁点词（43 个，去空白、不分大小写）检查目标子树 + 最近的可点击祖先及其子树；频率上限任意 10 s 最多 8 次。被拦截返回 `Blocked(reason, detail, log)`：`detail` 给用户看（“已拦截：立即支付”，只在内存），`log` 只有被拒词与节点路径（调试日志不落页面文字）。
+- **不可绕过**：`Actuator.tap` 只接受 `ApprovedTap`，其构造器带 `@RequiresOptIn(level = ERROR)` 标记 `ClickSafetyInternal`，只有 `ClickSafety` 能签发；`NoBypassTest` 扫描 main 源码，确认 `ACTION_CLICK` / `performAction(` 只在 `AccessibilityActuator` 出现一次、`ApprovedTap(` 与 opt-in 只在 `ClickSafety`、`dispatchGesture(` 只在 `GestureDispatcher`。
+- `automation/action/Clicker`：点击的唯一入口（场景 tap 与弹窗拦截共用）：运行中确认 → 安全闸门 → 执行器；拦截时写日志、把文字交给悬浮窗/通知、自动暂停。
+- `automation/perception/NodeIndex`：快照节点的先序扁平索引（父节点、子树范围、最近可点击祖先、坐标处最深节点），由 `ScreenSnapshot.index()` 按需建立并缓存。
+- 选择器全部字段（`SelectorEvaluator`）：`region`（中心点落在百分比区域）、`sizeMaxPct`、`inside`（祖先）、`hasChild`（任意层后代）、`nearest`（按离参照控件距离排序，参照不存在 = 不命中）、`index`（负数从末尾数）、`point`（只能用于 tap、不能组合、校验器警告）、`any`（依次尝试的备选，只能单独使用）、`preset: closeIcon`。
+- `automation/popup/PopupDetector`：弹窗形态 = 独立的较小应用窗口（WINDOW）→ 类名含 Dialog/PopupWindow/BottomSheet（CLASS）→ 盖在全屏内容之上、水平居中、占屏 20%～80% 的卡片（CARD）。记录卡片范围（在里面找按钮）与弹窗层（被它遮住的页面节点不算关闭按钮）。
+- `automation/selector/CloseIcon`（“×”启发式）：可点击（或小的可点击父节点）+ 无文字或“×/X/关闭/close” + 宽高 ≤ 屏宽 12% + 卡片右上角/卡片正下方/屏幕右上 30%；检测到弹窗时只看弹窗层上的节点；卡片内优先，再按离卡片右上角距离排序。
+- `automation/popup/PopupHandler`（三层，2.6）：① 规则 `popups`（场景识别前，命中即处理，可 `tap` 或 `back`）；② 全局弹窗库 `_global_popups.json`（只在检测到弹窗时、只在卡片范围内找按钮，初版 6 组 36 条按钮文字/描述）；③ “×”启发式；都没命中且是“确定的”弹窗（WINDOW/CLASS）→ 按一次返回键，下一轮仍在则保存一份采样（同一画面只存一次），不再反复按返回。
+- `engine/gesture/TapPlanner`：控件中心区域（宽高各取中间 40%）随机取点、避开悬浮窗禁区、按下 60～120 ms；点按转成起点=终点的单段 `SwipePlan`，走 `GestureDispatcher` 同一个互斥出口。
+- `data/PopupSamples`：未知弹窗采样存 `files/samples/`（最多 30 份，格式与测试夹具相同）；统计页新增“未知弹窗采样”卡片，可逐个导出为 `.json` 到“下载”目录（提示含页面文字）。
+- 内置“点击测试页”（`ClickTestActivity`，主界面入口）：普通按钮、无文字图标（只有描述）、“立即支付”、两种假弹窗（“以后再说 / 立即下载”的升级弹窗；只有“×”的活动弹窗）。“自动测试”用与运行时相同的 `Clicker → ClickSafety → AccessibilityActuator` 与 `PopupHandler` 依次验证 6 项并显示通过/失败。为此 `ClickSafety` 有一个只能在代码里打开的 `selfTestPackage`（仅测试页构造时传入，允许点本应用自己的页面；禁点词等其余检查照常），规则无法打开它。
+
+**改造**
+- 规则：`tap`（+ `optional`）/ `home` / `launch` 动作、`popups`、选择器全部字段、`defaults.globalPopups`（默认开）。通配规则写 `tap`/`launch`/`popups` 直接校验失败。`entry` 改为“第 9 轮”（与恢复阶梯 L3 一起做）。`RuleRepository` 读取 `_global_popups.json`（`RuleParser.parseGlobalPopups`），出错时不能开始运行。
+- `AppRunner` 一轮的顺序：闸门 → 快照 → 前台/选规则 → **App 专属弹窗** → 场景识别 → **全局弹窗库/×/未知弹窗** → 场景动作。处理了弹窗后等一个 `tickMs` 再看（让关闭动画走完）；tap 找不到目标时空转一个 `tickMs`（不忙等）。
+- 场景与弹窗的分工：场景要点的按钮**就在弹窗里**（如“奖励弹窗”场景点“开心收下”）时全局层让路；场景要点的按钮**被弹窗盖住**时先关弹窗，关不掉就按未知弹窗处理（不盲点下面的按钮）；认出了**不点击**的场景（如等广告倒计时）时不按返回，避免把广告页当弹窗退出去。
+- `ActionExecutor`：`ExecContext`（规则 + 本轮快照 + 重新采样入口）：序列里第一个看屏幕的动作用本轮快照，之后每个动作重新采样。新增 `ActionOutcome.NOT_FOUND`。
+- `Actuator` 加 `home` / `tap(ApprovedTap)` / `launch(packages)`；`AccessibilityActuator` 实现：按“窗口 id + 节点路径”找回实时节点、核对类名与边界仍是同一个控件后 `ACTION_CLICK`，失败/失效/变化时手势点按兜底；`launch` 用 `getLaunchIntentForPackage` + `FLAG_ACTIVITY_NEW_TASK` 从无障碍服务上下文启动（`<queries>` 增加 `MAIN`+`LAUNCHER`）。
+- 状态：`AutoPauseReason` 新增 `SAFETY_BLOCKED`（安全闸门已拦截点击）、`CLICK_RATE`（点击过于频繁），与 `GESTURE_UNAVAILABLE` 同属 `sticky`：守卫**不自动恢复**、不被别的原因覆盖（否则 1.6 s 后自动恢复会反复撞闸门）。悬浮窗、通知、主界面显示被拦截的文字。
+- `Disclaimer.VERSION` 升到 3（新风险提示、会点击、会在内存读取目标 App 页面文字、未知弹窗采样）；无障碍服务描述同步更新。内置规则 `globalPopups: false`，版本号 1.3.0。
+
+**比交接书 2.8 更严的一处（需要知道）**
+- 禁点词除了“目标 + 可点击祖先及其子树”，还检查**带文字的操作按钮所在那一行的说明文字**（可点击节点的父节点下、不可点击的兄弟子树，跳过其他按钮）。原因：任务列表常见“下载App领金币 [去完成]”，按钮与说明是兄弟，只按 2.8 会点下去。关闭类按钮（`ClickSafety.DISMISS_WORDS`：以后再说/关闭/取消/跳过/我知道了/×…）与无文字图标不做这一项，否则正文里有“下载/安装”的升级/广告弹窗永远关不掉；全局弹窗库的按钮文字必须都在 `DISMISS_WORDS` 里（有单测）。
+
+**测试**：294/294（旧 233 项中 3 项是第 7 轮“第 8 轮功能暂不支持”的断言，按第 8 轮语义改写；其余一项未改；新增 61 项）。
+- `ClickSafetyTest`：词表**逐词**（文字与描述各一次）拦截且日志不含原文；空白/大小写；常见无害按钮放行、点击落到可点击父节点、取点在中心区域；禁点词在可点击祖先子树/目标子树里；行内说明（“下载App领金币 [去完成]”）拦截、其他按钮不算说明、关闭类按钮与无文字图标豁免；系统包名/桌面/本应用/其他 App/前台不确定/通配规则；系统窗口里的目标；**10 秒内第 9 次**点击 → `CLICK_RATE`，窗口滑动后恢复；坐标兜底按坐标处节点检查；测试页口子只在构造时打开。
+- `SelectorFieldsTest`：选择器**每个字段 ≥ 2 正例 + ≥ 2 反例**（id、text、textAny、textContains、textRegex、desc、descRegex、cls、三个布尔标记、region、sizeMaxPct、inside、hasChild、nearest、index、point、any、closeIcon）。
+- `CloseIconFixtureTest`：`fixtures/_popups/close_icon_1..5.json` **5 份不同弹窗**（独立对话框窗口、遮罩层居中卡片 + 下方关闭圆钮、Dialog 类名 + “关闭”描述、BottomSheet、整卡可点 + “×”文字在小父容器里），每份都放了干扰项（被遮住的右上角图标、头像、位置不对的小图标），全部选中正确按钮；无弹窗的视频流与真机采样夹具都不被判为弹窗。
+- `PopupHandlerTest`：全局库只在弹窗里找、选“以后再说”不选“立即下载”；App 专属弹窗优先、可按返回；场景点弹窗里/弹窗下的两种分工；关闭全局库/通配规则时不遍历节点树；“×”是第 3 层；未知弹窗只按一次返回、只存一份采样；居中卡片的推测不会触发返回键；弹窗按钮被闸门拦截 → 暂停。
+- `AppRunnerTapTest`：`nearest` 定位后点击、之后 home/launch 依次执行、日志不含页面文字；optional 跳过、必需目标找不到 → 不执行后续动作且按 tickMs 空转；“下载App领金币”的“去完成”被拦截并显示文字；写错的规则连点被频率上限在第 9 次停下；弹窗先于场景处理、处理后等一个间隔。
+- `RuleParserRound8Test`、`TapPlannerTest`、`NoBypassTest`、`GuardTest`（新原因不自动恢复）、`NotificationModelTest`（通知显示被拦截文字）。
+- v1 等价性测试（`EngineEquivalenceTest`）原样通过：内置规则关闭全局弹窗库、没有专属弹窗，引擎多出的两步不遍历节点树、不消耗随机数。
+
+**未做/待验证（真机）**
+- 第 8 轮真机验收全部待做：① 点击测试页“自动测试” 6 项全部通过（节点点击、手势点按、假弹窗 A/B 被关闭、“立即支付”被拦截并显示“已拦截：立即支付”）；② 任选目标 App 人为触发 3 种弹窗（升级、活动、权限说明），至少 2 种被自动关闭，没关掉的在统计页能导出采样；③ 系统权限弹窗出现时不被点击。本地没有可覆盖安装的测试机（同第 7 轮），未做模拟器冒烟。
+- 目前还没有任何带 `tap` 的真实 App 规则（第 9 轮写），所以运行时的点击只会来自将来导入/内置的规则；现有两份内置规则行为与 v1.2 相同。
+- 已知限制（第 9 轮处理）：点击前同样过守卫的发前确认（`preSwipeCheck`）——横屏时会暂停（激励广告常横屏，第 9 轮的 `allowLandscape` 解决）；拼多多在未开“忽略页面类型”时非视频页也会被守卫暂停（第 9 轮页面类型移交场景识别）。`launch` 在各品牌的后台启动限制需真机逐个验证。

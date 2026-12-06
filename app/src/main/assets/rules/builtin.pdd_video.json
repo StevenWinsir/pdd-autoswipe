@@ -1,11 +1,11 @@
 {
-  "_comment": "v1.1 拼多多行为。第 7 轮：页面类型（直播间/商品/支付/弹窗/未识别）的暂停仍由全局守卫按“忽略页面类型”开关裁决，与 v1 完全一致；第 9 轮移交场景识别。采集限量沿用 v1 的 14 层 / 600 个节点，保证页面校准学到的特征与运行时一致。",
+  "_comment": "v1.1 拼多多行为。第 7 轮：页面类型（直播间/商品/支付/弹窗/未识别）的暂停仍由全局守卫按“忽略页面类型”开关裁决，与 v1 完全一致；第 9 轮移交场景识别。采集限量沿用 v1 的 14 层 / 600 个节点，保证页面校准学到的特征与运行时一致。第 8 轮：关闭全局弹窗库（globalPopups=false），弹窗仍按 v1 由守卫暂停，不点击。",
   "schema": 1,
   "id": "builtin.pdd_video",
   "name": "拼多多视频",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "packages": ["com.xunmeng.pinduoduo"],
-  "defaults": { "capture": { "maxDepth": 14, "maxNodes": 600 } },
+  "defaults": { "capture": { "maxDepth": 14, "maxNodes": 600 }, "globalPopups": false },
   "tasks": [
     { "id": "feed", "name": "刷视频", "scenes": ["any_page", "video_feed", "other_page"] }
   ],

@@ -190,6 +190,18 @@ class GuardTest {
         assertEquals(RunState.AutoPaused(AutoPauseReason.GESTURE_UNAVAILABLE), r.state.value)
     }
 
+    @Test fun `safety blocked and click rate pauses are sticky like gesture unavailable`() {
+        for (reason in listOf(AutoPauseReason.SAFETY_BLOCKED, AutoPauseReason.CLICK_RATE)) {
+            val r = Rig(config)
+            r.dispatch(RunEvent.AutoPause(reason))
+            r.advance(30_000) // 条件一直满足也不自动恢复
+            assertEquals(RunState.AutoPaused(reason), r.state.value)
+            r.snapshot = snap(pkg = "com.miui.home"); r.advance(2400) // 也不被“离开”覆盖
+            assertEquals(RunState.AutoPaused(reason), r.state.value)
+            assertEquals(true, reason.sticky && reason.showsDetail)
+        }
+    }
+
     @Test fun `screen off pauses - resume needs unlocked plus video page`() {
         val r = Rig(config)
         r.snapshot = snap(screenOn = false, pkg = null); r.advance(1600)

@@ -26,11 +26,16 @@ object LogExporter {
     /** 通用：把文本导出为“下载”目录里的 <prefix>-时间.txt。 */
     fun exportText(context: Context, prefix: String, text: String): Result {
         val name = prefix + "-" + DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now()) + ".txt"
+        return exportFile(context, name, "text/plain", text)
+    }
+
+    /** 通用：把文本按给定文件名与类型导出到“下载”目录（第 8 轮：未知弹窗采样导出为 .json）。 */
+    fun exportFile(context: Context, name: String, mime: String, text: String): Result {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
-                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
                     put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 }
                 val resolver = context.contentResolver

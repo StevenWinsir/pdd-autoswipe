@@ -36,6 +36,9 @@ enum class ActionOutcome {
 
     /** 状态已是停止/空闲/异常。 */
     TERMINATED,
+
+    /** 找不到 tap 的目标（第 8 轮）：本序列到此为止，引擎空转一个间隔后重新看屏幕（第 9 轮交给 expect/恢复阶梯）。 */
+    NOT_FOUND,
 }
 
 /**
