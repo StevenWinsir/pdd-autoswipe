@@ -115,6 +115,8 @@ private fun StatsScreen(onBack: () -> Unit) {
             }
         }
 
+        StabilityCard()
+
         AppSummaryCard(records)
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {

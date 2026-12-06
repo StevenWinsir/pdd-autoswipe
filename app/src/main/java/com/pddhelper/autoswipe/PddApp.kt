@@ -11,9 +11,13 @@ class PddApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // 第 13 轮：先装崩溃记录器，后面初始化里出的问题也能记下
+        com.pddhelper.autoswipe.monitor.CrashRecorder.install(this)
         DebugLog.init(this)
         AppData.init(this)
         SessionRepository.init(this)
+        // 第 13 轮：上次进程为什么退出（Android 11+，系统记录）
+        runCatching { com.pddhelper.autoswipe.monitor.ExitHistory.check(this) }
     }
 
     /**
@@ -23,7 +27,8 @@ class PddApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            DebugLog.write("trim memory level=$level")
+            val rt = Runtime.getRuntime()
+            DebugLog.write("trim memory level=$level heapMb=${(rt.totalMemory() - rt.freeMemory()) / 1048576} nativeMb=${android.os.Debug.getNativeHeapAllocatedSize() / 1048576}")
         }
     }
 

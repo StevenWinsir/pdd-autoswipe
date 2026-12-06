@@ -157,12 +157,15 @@ class RunForegroundService : Service() {
                 delay(300) // 停止原因在状态变化之后几毫秒内写入
                 val cause = SchedulerController.stopCause.value
                 if (cause == SchedulerController.StopCause.TIMER || cause == SchedulerController.StopCause.LIMIT ||
-                    cause == SchedulerController.StopCause.TASKS_DONE || cause == SchedulerController.StopCause.PLAN_DONE
+                    cause == SchedulerController.StopCause.TASKS_DONE || cause == SchedulerController.StopCause.PLAN_DONE ||
+                    cause == SchedulerController.StopCause.BATTERY
                 ) {
                     val why = when (cause) {
                         SchedulerController.StopCause.TIMER -> "已到设定的停止时间"
                         SchedulerController.StopCause.TASKS_DONE -> "任务已全部完成"
                         SchedulerController.StopCause.PLAN_DONE -> "今日计划已全部执行完"
+                        SchedulerController.StopCause.BATTERY ->
+                            "电量低于 ${AppData.settings.value.deviceGuard.lowBatteryPct}% 且未充电（可在“设备保护”里调整）"
                         else -> "已达到总运行上限"
                     }
                     val detail = if (cause == SchedulerController.StopCause.PLAN_DONE) {

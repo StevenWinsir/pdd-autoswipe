@@ -133,6 +133,8 @@ tick 间隔默认 700 ms（随机 500～900 ms）。不订阅 `windowContentChan
 ### 2.4 规则文件格式（Rule Schema v1）
 一个 App 一个文件，放在 `assets/rules/`（内置）或应用私有目录 `files/rules/`（导入）。用 kotlinx.serialization 解析（新增依赖），加载时先做完整校验，错误一次性列出。
 
+> **第 13 轮更新**：实际实现的字段名、取值范围与校验规则以 [`docs/RULE_FORMAT_v1.md`《规则格式 v1 参考》](docs/RULE_FORMAT_v1.md) 为准。注意下方样例里 `task_center` 的 `nearest` 写反了：选择器本身是要点的目标、`nearest` 是参照物，应为 `{ "text": "去完成", "nearest": { "textRegex": "^看广告.*金币$" } }`。
+
 **样例**（字段名为建议，以实现为准；样例中的控件 id 和文字均为示意，真实值以采样为准）：
 
 ```json

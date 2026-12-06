@@ -58,13 +58,25 @@ object DebugLog {
     fun write(message: String) {
         if (!enabled) return
         val now = System.currentTimeMillis()
-        executor.execute {
-            val d = dir ?: return@execute
-            runCatching {
-                val zone = ZoneId.systemDefault()
-                val date = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-                File(d, LogFiles.nameFor(date)).appendText(LogFiles.line(now, zone, message) + "\n")
-            }
+        executor.execute { append(now, message) }
+    }
+
+    /**
+     * 第 13 轮：在调用线程上同步写一行（进程马上要因崩溃退出时用，异步队列来不及）。
+     * 与 [write] 一样受开关控制。
+     */
+    fun writeSync(message: String) {
+        if (!enabled) return
+        append(System.currentTimeMillis(), message)
+    }
+
+    @Synchronized
+    private fun append(now: Long, message: String) {
+        val d = dir ?: return
+        runCatching {
+            val zone = ZoneId.systemDefault()
+            val date = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+            File(d, LogFiles.nameFor(date)).appendText(LogFiles.line(now, zone, message) + "\n")
         }
     }
 
