@@ -101,7 +101,7 @@ object SchedulerController {
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
 
     /** 停止原因：通知据此区分"用户停止"与"到点自动停止"（5.7）。 */
-    enum class StopCause { USER, TIMER, LIMIT, TASKS_DONE, PLAN_DONE }
+    enum class StopCause { USER, TIMER, LIMIT, TASKS_DONE, PLAN_DONE, BATTERY }
 
     /** 第 11 轮：两种开始方式。 */
     enum class RunMode { CURRENT_APP, PLAN }
@@ -460,12 +460,15 @@ object SchedulerController {
         DebugLog.write("[RUN $tag] engine rules=" + rules.rules.joinToString(",") { "${it.id}@${it.version}" })
         _stats.value = SchedulerStats()
         runStartedAtMs = clock.nowMs()
+        val deviceRun = DeviceRun(startedWall, clock.nowMs())
         job = scope.launch {
             val forward = launch { stats.collect { _stats.value = it } }
             val countdown = launch { budget.nextSwipeAtMs.collect { _nextSwipeAtMs.value = it } }
             val context = launch { sharedContext.collect { _runContext.value = it } }
             val guardJob = launch { guard.run() }
             val timer = launch { runStopTimer(stopSchedule) }
+            // 第 13 轮：设备监测（内存/线程/句柄/电量/温度）+ 设备保护（过热暂停、低电量停止）
+            val monitor = launch { runDeviceMonitor(tag, appCtx, deviceRun) }
             // 统计：状态变化累计暂停次数/原因；每 30 秒落盘一次，进程被杀也留有记录（重启后记为"被系统终止"）
             val recorder = launch {
                 launch {
@@ -500,7 +503,8 @@ object SchedulerController {
                 health.flush()
                 vision.stats.summary()?.let { DebugLog.write("[RUN $tag] $it") }
                 vision.close()
-                guardJob.cancel(); timer.cancel(); switcher.cancel(); countdown.cancel(); recorder.cancel(); context.cancel()
+                guardJob.cancel(); timer.cancel(); switcher.cancel(); countdown.cancel(); recorder.cancel(); context.cancel(); monitor.cancel()
+                finishLongRun(tag, appCtx, deviceRun)
                 if (this@SchedulerController.guard === guard) this@SchedulerController.guard = null
                 forward.cancel()
                 _stats.value = stats.value
@@ -525,6 +529,7 @@ object SchedulerController {
                 StopCause.LIMIT -> EndCause.LIMIT
                 StopCause.TASKS_DONE -> EndCause.TASKS_DONE
                 StopCause.PLAN_DONE -> EndCause.PLAN_DONE
+                StopCause.BATTERY -> EndCause.LOW_BATTERY
                 else -> EndCause.USER
             }
             st is RunState.Error -> EndCause.FAULT
@@ -549,6 +554,72 @@ object SchedulerController {
         // 无障碍断开导致的中断：保持守护，进程被杀后闹钟仍会提醒；其他结束一律解除
         val keep = st is RunState.Error && st.reason == FaultReason.ACCESSIBILITY_DISCONNECTED
         if (!keep) RunGuardian.disarm(ctx)
+    }
+
+    /** 一次运行的设备监测数据（第 13 轮）。 */
+    private class DeviceRun(val startedWall: Long, val startedMono: Long) {
+        val samples = com.pddhelper.autoswipe.monitor.SampleBuffer()
+        @Volatile var overheatPauses = 0
+        @Volatile var lowBatteryStop = false
+    }
+
+    private val _lastSample = MutableStateFlow<com.pddhelper.autoswipe.monitor.DeviceSample?>(null)
+    /** 最近一次设备采样（运行中；界面可显示电量/温度）。 */
+    val lastSample: StateFlow<com.pddhelper.autoswipe.monitor.DeviceSample?> = _lastSample.asStateFlow()
+
+    /**
+     * 第 13 轮：每 30 秒采样一次；每 5 分钟写一行 `HEALTH` 日志。
+     * 过热 → 自动暂停（OVERHEAT，守卫不会恢复它），降温后由这里自动继续；低电量（未充电）→ 自动停止并通知。
+     */
+    private suspend fun runDeviceMonitor(tag: String, ctx: android.content.Context, run: DeviceRun) {
+        val probe = com.pddhelper.autoswipe.monitor.DeviceProbe(ctx)
+        val protection = com.pddhelper.autoswipe.monitor.DeviceProtection { AppData.settings.value.deviceGuard }
+        var n = 0
+        while (true) {
+            val sample = runCatching { probe.sample(clock.nowMs() - run.startedMono) }.getOrNull()
+            if (sample != null) {
+                run.samples.add(sample)
+                _lastSample.value = sample
+                if (n % com.pddhelper.autoswipe.monitor.DeviceMonitor.LOG_EVERY == 0) DebugLog.write("[RUN $tag] ${sample.logLine()}")
+                n++
+                when (val a = protection.evaluate(sample, RunStateHub.state.value)) {
+                    is com.pddhelper.autoswipe.monitor.DeviceAction.PauseOverheat -> {
+                        if (RunStateHub.dispatch(RunEvent.AutoPause(com.pddhelper.autoswipe.state.AutoPauseReason.OVERHEAT))) {
+                            run.overheatPauses++
+                            val cfg = AppData.settings.value.deviceGuard
+                            _gestureIssue.value = "电池温度 ${a.tempDeciC / 10.0} ℃，已暂停降温；降到 ${cfg.overheatC - com.pddhelper.autoswipe.monitor.DeviceGuardConfig.COOL_MARGIN_C} ℃ 以下约 3 分钟后自动继续"
+                            DebugLog.write("[RUN $tag] device overheat temp=${a.tempDeciC / 10.0} -> pause")
+                        }
+                    }
+                    is com.pddhelper.autoswipe.monitor.DeviceAction.ResumeCooled -> {
+                        val st = RunStateHub.state.value
+                        if (st is RunState.AutoPaused && st.reason == com.pddhelper.autoswipe.state.AutoPauseReason.OVERHEAT && RunStateHub.dispatch(RunEvent.AutoResume)) {
+                            _gestureIssue.value = null
+                            DebugLog.write("[RUN $tag] device cooled temp=${a.tempDeciC / 10.0} -> resume")
+                        }
+                    }
+                    is com.pddhelper.autoswipe.monitor.DeviceAction.StopLowBattery -> {
+                        run.lowBatteryStop = true
+                        DebugLog.write("[RUN $tag] device low battery ${a.pct}% -> stop")
+                        stopInternal(StopCause.BATTERY)
+                        return
+                    }
+                    com.pddhelper.autoswipe.monitor.DeviceAction.None -> Unit
+                }
+            }
+            delay(com.pddhelper.autoswipe.monitor.DeviceMonitor.SAMPLE_INTERVAL_MS)
+        }
+    }
+
+    /** 运行结束：长稳报告写日志并保存（统计页"长稳报告"）。 */
+    private fun finishLongRun(tag: String, ctx: android.content.Context, run: DeviceRun) {
+        _lastSample.value = null
+        val r = com.pddhelper.autoswipe.monitor.LongRunReport.of(
+            run.startedWall, clock.nowMs() - run.startedMono, run.samples.all(), run.overheatPauses, run.lowBatteryStop,
+        ) ?: return
+        DebugLog.write("[RUN $tag] ${r.logLine()}")
+        // 不到 1 分钟的运行（误点开始又停止）不保存报告，免得冲掉有用的长时间记录
+        if (r.durationMs >= 60_000) com.pddhelper.autoswipe.monitor.LongRunStore.save(ctx, r)
     }
 
     /**

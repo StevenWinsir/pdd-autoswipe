@@ -34,6 +34,7 @@ object RunGuardian {
     private const val PREFS = "guardian"
     private const val K_EXPECT = "expect_active"
     private const val K_ALERTED = "alerted"
+    private const val K_ARMED_AT = "armed_at"
     private const val CHANNEL_FAULT = "fault_alert"
     private const val NOTIF_ID = 1003
     private const val REQ_ALARM = 77
@@ -43,7 +44,7 @@ object RunGuardian {
     fun expectActive(c: Context) = prefs(c).getBoolean(K_EXPECT, false)
 
     fun arm(c: Context) {
-        prefs(c).edit().putBoolean(K_EXPECT, true).remove(K_ALERTED).apply()
+        prefs(c).edit().putBoolean(K_EXPECT, true).putLong(K_ARMED_AT, System.currentTimeMillis()).remove(K_ALERTED).apply()
         schedule(c)
     }
 
@@ -106,9 +107,25 @@ object RunGuardian {
 
     // ------------------------------------------------------------ 通知
 
+    /**
+     * 第 13 轮：进程被杀/崩溃后的提醒补上原因——系统记录的退出原因（Android 11+）或本应用记录的崩溃。
+     * 只看本次运行开始之后的记录。
+     */
+    private fun detail(c: Context, alert: FaultAlert): String? {
+        if (alert == FaultAlert.ACCESSIBILITY_OFF) return null
+        val since = prefs(c).getLong(K_ARMED_AT, 0L)
+        ExitHistory.check(c) // 本进程启动时已读过；这里再读一次以防提醒先于记录
+        ExitHistory.latestAbnormalSince(c, since)?.let { r ->
+            return "系统记录的原因：${r.label}" + (ExitReasons.advice(r)?.let { "。建议：$it" } ?: "")
+        }
+        CrashRecorder.last(c)?.takeIf { it.first >= since }?.let { return "原因：应用崩溃（已记录，可在“统计”页查看）" }
+        return null
+    }
+
     private fun post(c: Context, alert: FaultAlert) {
         prefs(c).edit().putString(K_ALERTED, alert.name).apply()
         DebugLog.write("fault alert: $alert")
+        val text = alert.text + (detail(c, alert)?.let { "\n$it" } ?: "")
         val nm = c.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
@@ -127,8 +144,8 @@ object RunGuardian {
         val n = NotificationCompat.Builder(c, CHANNEL_FAULT)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(alert.title)
-            .setContentText(alert.text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.text))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(content)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -85,6 +85,8 @@ data class AppSettings(
     val calibNegatives: List<com.pddhelper.autoswipe.guard.PageFeatures> = emptyList(),
     /** 第 9 轮：已启用的"会点击"的规则 id（默认全部停用；停用时该 App 仍按 v1.1 上滑）。 */
     val enabledRules: Set<String> = emptySet(),
+    /** 第 13 轮：设备保护（低电量自动停止、过热自动暂停）。 */
+    val deviceGuard: com.pddhelper.autoswipe.monitor.DeviceGuardConfig = com.pddhelper.autoswipe.monitor.DeviceGuardConfig(),
 )
 
 enum class OverlaySide { LEFT, RIGHT }

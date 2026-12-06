@@ -46,6 +46,8 @@ object AppData {
     private val K_ENABLED_RULES = androidx.datastore.preferences.core.stringSetPreferencesKey("enabled_rules")
     private val K_PLAN = stringPreferencesKey("day_plan")
     private val K_APP_VERSIONS = stringPreferencesKey("app_versions_ack")
+    private val K_LOW_BATT = intPreferencesKey("guard_low_battery_pct")
+    private val K_OVERHEAT = intPreferencesKey("guard_overheat_c")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null
@@ -97,6 +99,10 @@ object AppData {
             calibPositives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_POS]),
             calibNegatives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_NEG]),
             enabledRules = prefs[K_ENABLED_RULES].orEmpty(),
+            deviceGuard = com.pddhelper.autoswipe.monitor.DeviceGuardConfig().let { d ->
+                val c = com.pddhelper.autoswipe.monitor.DeviceGuardConfig(prefs[K_LOW_BATT] ?: d.lowBatteryPct, prefs[K_OVERHEAT] ?: d.overheatC)
+                if (com.pddhelper.autoswipe.monitor.DeviceGuardConfig.validate(c) == null) c else d
+            },
         )
         _plan.value = com.pddhelper.autoswipe.automation.plan.DayPlanCodec.decode(prefs[K_PLAN])
         _appVersions.value = prefs[K_APP_VERSIONS].orEmpty().lineSequence().mapNotNull { l ->
@@ -170,6 +176,8 @@ object AppData {
             it[K_CAL_POS] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibPositives)
             it[K_CAL_NEG] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibNegatives)
             it[K_ENABLED_RULES] = s.enabledRules
+            it[K_LOW_BATT] = s.deviceGuard.lowBatteryPct
+            it[K_OVERHEAT] = s.deviceGuard.overheatC
         }
     }
 

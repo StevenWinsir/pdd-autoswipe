@@ -30,10 +30,13 @@ enum class AutoPauseReason(val label: String) {
 
     /** 第 9 轮：恢复阶梯 L4（同一任务 10 分钟内 3 次重启仍不行）且没有下一个任务可跑。不自动恢复。 */
     RULE_STALE("规则可能失效"),
+
+    /** 第 13 轮：电池温度过高。守卫不恢复、不覆盖；只由设备保护在降温后自动恢复（或用户手动继续）。 */
+    OVERHEAT("手机温度过高"),
     ;
 
     /** 只能由用户处理的暂停：守卫不会自动恢复，也不会用别的原因覆盖它。 */
-    val sticky: Boolean get() = this == GESTURE_UNAVAILABLE || this == SAFETY_BLOCKED || this == CLICK_RATE || this == RULE_STALE
+    val sticky: Boolean get() = this == GESTURE_UNAVAILABLE || this == SAFETY_BLOCKED || this == CLICK_RATE || this == RULE_STALE || this == OVERHEAT
 
     /** 暂停时要把具体原因（失败原因/被拦截的文字）一起显示给用户。 */
     val showsDetail: Boolean get() = sticky

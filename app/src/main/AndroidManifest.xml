@@ -90,6 +90,11 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 第 13 轮：本机自检（正式版混淆后回归核心路径） -->
+        <activity
+            android:name=".app.ui.SelfTestActivity"
+            android:exported="false" />
+
         <service
             android:name=".service.accessibility.SwipeAccessibilityService"
             android:exported="false"

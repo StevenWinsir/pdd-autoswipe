@@ -666,3 +666,50 @@
 - 长稳测试时打开调试日志，关注 `VISION` 行的 `heapPeakMb` 与 `ocrMaxMs`；OCR 很慢（> 1.5 s）的机型可考虑把 OCR 输入缩到短边 1080 再识别。
 - 混淆版本回归时务必实测一次 OCR（ML Kit 自带 consumer 规则，本轮 R8 构建通过，但未在真机上验证混淆包的 OCR）。
 - 《规则格式 v1 参考》要写进 `ocr` / `ocr:` 预设、`defaults.ocrFallback`、`closeIcon` 的模板兜底与快照 json 的 `ocr` 字段。
+
+## 第 13 轮：长稳与收尾（v2.3.1，2026-12-06）
+
+**目标**（`handoff_unified.md` 第 5 节）：多 App 连续 2 小时稳定、耗电可量化、被系统杀后有通知；README 与《规则格式 v1 参考》；混淆版本回归核心验收项。
+
+**新增：纯逻辑（JVM 可测，`monitor/`）**
+- `DeviceHealth`：`DeviceSample`（Java 堆、原生堆、PSS、线程数、文件句柄数、电量、充电、电池温度）、`DeviceGuardConfig`（低电量停止默认 15%、过热暂停默认 45 ℃，0 = 关闭）、`DeviceProtection`（过热：运行中或非 sticky 自动暂停 → `OVERHEAT`；降到阈值 -3 ℃ 且已暂停 ≥ 3 分钟 → 自动恢复，只有它能恢复 `OVERHEAT`；低电量：未充电、连续 2 次采样 → 停止；读不到温度/电量不动作）、`LongRunReport`（预热 10 分钟后的内存线性回归斜率、未充电时段的每小时耗电、线程/句柄上涨、最高温度、过热次数、低电量停止 → 结论列表；`LONGRUN …` 日志行）、`LongRunCodec`（一行一份，保留 20 份）、`SampleBuffer`（最多 1440 个样本，超出隔一个丢一个，保留最后一个）。
+- `ExitHistory`：`ExitReasons`（`ApplicationExitInfo.REASON_*` → 中文原因、是否异常、处理建议）、`ExitHistoryLogic`（只取上次看过之后的新记录、合并保留 10 条）、`CrashRecorder.summarize`（线程名 + 异常类型链 + 本应用前 12 帧，消息截断 120 字）。
+- `SelfTest`：本机自检的 10 项纯逻辑检查（内置规则与全局弹窗库、规则解析与错误清单、场景匹配与 `nearest`、安全闸门逐词/放行/系统界面/频率、快照 json 往返、统计/计划/长稳报告编码往返、按名字持久化的枚举、倒计时 6 种写法、合成图上的"×"模板、设备保护），单测里用真实内置规则整套跑一遍。
+- `AutoPauseReason.OVERHEAT`（sticky：守卫不恢复、不覆盖）、`EndCause.LOW_BATTERY`、`StopCause.BATTERY`。
+
+**新增：Android**
+- `DeviceProbe`（电池粘性广播、`Debug.getPss`、`/proc/self/task`、`/proc/self/fd`）；`SchedulerController.runDeviceMonitor`：每 30 s 采样、每 5 分钟写 `HEALTH` 日志、执行设备保护（过热暂停的说明显示在主界面/悬浮窗/通知，低电量停止发"已自动停止"通知）；运行结束 `finishLongRun` 写 `LONGRUN` 并保存（≥ 1 分钟的运行）。
+- `PddApp`：最先安装 `CrashRecorder`（同步写 SharedPreferences + `DebugLog.writeSync`，再交还系统默认处理）；启动时 `ExitHistory.check`（Android 11+，第一次只记时间点，之后每条新记录写 `exit reason=…` 日志，异常的保存）；`onTrimMemory` 日志带内存。
+- `RunGuardian`：断线/进程被杀提醒追加"系统记录的原因：…。建议：…"或"原因：应用崩溃"（只看本次运行开始之后的记录）。
+- 统计页新增"长稳与设备保护"卡片（`StabilityCard`）：阈值编辑、运行中实时电量/温度/内存、最近 5 份长稳报告、异常退出与崩溃记录、清除、"运行自检"。
+- `SelfTestActivity`：10 项纯逻辑检查 + 离线 OCR（Canvas 画"领取奖励 / 立即下载"→ ML Kit 识别 → 禁点词命中）；结果写 logcat（`PddSelfTest`）与调试日志。
+- 主界面：过热暂停显示"降温后会自动继续"而不是"这类暂停不会自动继续"。
+
+**混淆版回归（重要发现）**
+- 在模拟器（Android 16 / API 36，arm64）上安装 **release（R8）APK** 跑自检：10 项逻辑检查全部通过，但**离线 OCR 失败**：`NullPointerException … in method 'zz3 zv3.b(rn)'`（映射：`com.google.mlkit.vision.text.internal.zzn` 读 `zzo/zzp` 的字段为 null）。同一台机器上 debug APK 的 OCR 正常（150 ms）。即 **v2.3.0 正式版的 OCR 在真机上不可用**（`ocr:` 选择器、点击测试页第 7/8 项都会失败），第 12 轮只验证了 R8 构建通过、没在真机上跑混淆包。
+- 原因：AGP 9 默认 R8 full mode，ML Kit 的组件注册（清单 meta-data + 反射）与 visionkit 原生库（JNI 按名字访问字段）被优化/改名。修复：`proguard-rules.pro` 保留 `com.google.mlkit.**`、`com.google.android.libraries.vision.**`、`com.google.android.gms.internal.mlkit_vision_**`、`com.google.android.gms.dynamite.descriptors.**`、`com.google.firebase.components.**`。修复后 release 自检 **11/11 通过**（OCR 68 ms），APK 22.21 → 22.37 MB（+0.16 MB）。
+- kotlinx.serialization：只用 `JsonElement` 树、不用编译器插件与反射，混淆后规则解析/快照 json 自检通过，不需要额外规则（与第 7 轮判断一致）。
+
+**模拟器实测（release 包）**
+- 过热：开始运行后 `dumpsys battery set temp 470` → 30 秒内"自动暂停：手机温度过高 · 电池温度 47.0 ℃，已暂停降温……"（主界面与通知）；`set temp 380` 后约 3 分钟自动恢复（随后守卫因前台是本应用改为"已离开视频应用"，符合预期）。
+- 低电量：`dumpsys battery unplug; set level 10` → 开始运行 31 秒后停止，通知"已自动停止：电量低于 15% 且未充电……"。**实测发现**：模拟器拔电后 `EXTRA_STATUS` 仍报"充电中"，最初按 status 判断充电导致低电量保护不生效；改为只看 `EXTRA_PLUGGED`（AC/USB/无线）后通过。
+- 统计页"长稳与设备保护"卡片显示正常；release 包自检 11/11。
+- 其余见下方"未做/待验证"。
+
+**文档**
+- 新增 `docs/RULE_FORMAT_v1.md`《规则格式 v1 参考》：与 `RuleParser` 逐字段对齐（顶层、defaults、任务、场景、8 种条件、13 种动作与修饰字段、选择器全部字段与取值范围、`closeIcon` / `learned:` / `ocr` / `ocr:` 预设、弹窗、恢复、安全闸门、快照 json 含 `flags` 与 `ocr`、校验项）。
+  - **与交接书 2.4 不同**：`nearest` 的方向——选择器本身是要点的目标，`nearest` 是参照物。交接书样例 `{ "textRegex": "^看广告…", "nearest": { "text": "去完成" } }` 点到的是说明文字；正确写法是 `{ "text": "去完成", "nearest": { "textRegex": "^看广告…" } }`（内置规则本来就是这样写的，自检样例一开始照交接书写反了，被自检抓到）。
+- README：长稳与设备保护、长稳测试做法、适配新 App 的完整流程、常见问题（规则失效怎么办、未知弹窗怎么补、被系统杀、正式版 OCR）、APK 体积表。
+
+**测试**：442/442（旧 426 项一项未改，新增 `LongRunTest` 16 项：过热暂停/恢复（阈值、3 分钟、读不到温度、中途关闭保护）、低电量（连续两次、回升重计、充电、关闭、读不到）、配置校验、平稳 2 小时、泄漏（含预热排除、线程上涨）、充电时段排除与样本不足、报告编码与保留 20 份、样本缓冲上限、日志格式、退出原因、新记录筛选与合并、崩溃摘要、自检通过/失败不抛出）。`assembleDebug` / `assembleRelease` 通过；release APK 仍无任何网络权限，签名证书不变。
+
+**未做/待验证（真机）**
+- [ ] 两台真机（Redmi R70 + 一台 Android 14+）各按完整计划连续运行 2 小时：无崩溃；统计页长稳报告"平稳"（内存斜率 < 20 MB/时、线程/句柄不上涨）；被系统杀后通知里有原因。
+- [ ] 耗电：记录长稳报告的每小时耗电（不充电），对照系统电池统计里本应用的排名。
+- [ ] 真机 release 包"运行自检"11/11（重点：离线 OCR），并复跑点击测试页第 7、8 项。
+- [ ] 混淆包回归第 7～12 轮核心验收：上滑行为、点击 + 安全闸门（点击测试页 1～8 项）、弹窗拦截、恢复阶梯、按计划运行、规则导入/试匹配。
+- [ ] 真机上过热（游戏后/充电中运行）与低电量停止各触发一次，看提醒文字与自动恢复。
+
+**给后续的提醒**
+- 以后任何新依赖（尤其带原生库或反射的）都要在**正式版**上跑一次"运行自检"；自检失败比单测更早暴露混淆问题。
+- `uiautomator dump` 会挂起其他无障碍服务：自动化测试本应用时请用截图 + 坐标，否则状态会变成"无障碍已断开"。

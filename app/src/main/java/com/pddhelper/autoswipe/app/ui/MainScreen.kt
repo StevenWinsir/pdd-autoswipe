@@ -321,7 +321,11 @@ private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, gest
                 }
                 if (runState is RunState.AutoPaused && runState.reason != com.pddhelper.autoswipe.state.AutoPauseReason.GESTURE_UNAVAILABLE && runState.reason.showsDetail) {
                     Text(gestureIssue ?: "已拦截一次点击", style = MaterialTheme.typography.bodySmall)
-                    Text("出于安全考虑，这类暂停不会自动继续：确认无误后点“暂停”再“继续”，或停止运行检查规则。", style = MaterialTheme.typography.bodySmall)
+                    if (runState.reason == com.pddhelper.autoswipe.state.AutoPauseReason.OVERHEAT) {
+                        Text("降温后会自动继续；也可以确认无误后点“暂停”再“继续”。过热阈值可在“统计 → 长稳与设备保护”里调整。", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("出于安全考虑，这类暂停不会自动继续：确认无误后点“暂停”再“继续”，或停止运行检查规则。", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 if (runState is RunState.AutoPaused && runState.reason in PAGE_REASONS) {
                     Text("这是页面类型判断引起的暂停。想不管什么页面都继续上滑，可开启“忽略页面类型”；或停止运行后做“页面校准”。", style = MaterialTheme.typography.bodySmall)

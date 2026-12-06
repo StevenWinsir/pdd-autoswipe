@@ -18,6 +18,8 @@ enum class EndCause(val label: String) {
     TASKS_DONE("任务全部完成"),
     /** 第 11 轮：每日计划全部执行完（含失败/跳过的项）。 */
     PLAN_DONE("计划全部完成"),
+    /** 第 13 轮：未充电且电量低于设定值，自动停止。 */
+    LOW_BATTERY("电量过低自动停止"),
     FAULT("异常中断（如无障碍断开）"),
     /** 进程被系统终止：下次启动时由仓库补记。 */
     INTERRUPTED("被系统终止"),
