@@ -16,6 +16,8 @@ enum class EndCause(val label: String) {
     LIMIT("达到总运行上限"),
     /** 第 9 轮：规则的任务全部完成（预算/今日次数用完）。 */
     TASKS_DONE("任务全部完成"),
+    /** 第 11 轮：每日计划全部执行完（含失败/跳过的项）。 */
+    PLAN_DONE("计划全部完成"),
     FAULT("异常中断（如无障碍断开）"),
     /** 进程被系统终止：下次启动时由仓库补记。 */
     INTERRUPTED("被系统终止"),
@@ -41,6 +43,10 @@ data class SessionRecord(
     val manualPauses: Int = 0,
     val pauseReasons: Map<AutoPauseReason, Int> = emptyMap(),
     val cause: EndCause = EndCause.RUNNING,
+    /** 第 11 轮：按 App / 按任务的明细；v1 记录为空。 */
+    val apps: List<AppStat> = emptyList(),
+    /** 第 11 轮：是否"按计划运行"。 */
+    val planned: Boolean = false,
 ) {
     val autoPauses: Int get() = pauseReasons.values.sum()
     val gestureCancels: Int get() = pauseReasons[AutoPauseReason.GESTURE_CANCELLED] ?: 0
@@ -60,7 +66,13 @@ data class SessionRecord(
  * 边运行边累计：状态变化（自动暂停/手动暂停次数与原因）+ 调度器计数，随时可生成快照。
  * 自动暂停按"次"计：从非自动暂停状态进入自动暂停算一次，记首个原因（暂停中原因变化不重复计）。
  */
-class SessionTracker(private val startedAtMs: Long, private val profileName: String) {
+class SessionTracker(
+    private val startedAtMs: Long,
+    private val profileName: String,
+    /** 第 11 轮：按 App / 按任务的明细（新开的自动暂停也记到当前 App 名下）。 */
+    val apps: AppStatsTracker = AppStatsTracker(),
+    private val planned: Boolean = false,
+) {
     private var prev: RunState = RunState.Running
     private var manualPauses = 0
     private val reasons = linkedMapOf<AutoPauseReason, Int>()
@@ -70,6 +82,7 @@ class SessionTracker(private val startedAtMs: Long, private val profileName: Str
         var newAuto = false
         if (s is RunState.AutoPaused && prev !is RunState.AutoPaused) {
             reasons.merge(s.reason, 1, Int::plus)
+            apps.onAutoPause(s.reason)
             newAuto = true
         }
         if (s == RunState.ManualPaused && prev != RunState.ManualPaused) manualPauses++
@@ -82,23 +95,34 @@ class SessionTracker(private val startedAtMs: Long, private val profileName: Str
         swipes = stats.swipes, revisits = stats.revisits, longDwells = stats.longDwells, shortSwipes = stats.shortSwipes,
         rhythmSessions = stats.sessions, rests = stats.rests,
         manualPauses = manualPauses, pauseReasons = reasons.toMap(), cause = cause,
+        apps = apps.snapshot(), planned = planned,
     )
 }
 
-/** 文本编码：一行一条记录，字段用 `|` 分隔、方案名 URL 编码；损坏的行直接丢弃，不影响其他记录。 */
+/**
+ * 文本编码：一行一条记录，字段用 `|` 分隔、方案名 URL 编码；损坏的行直接丢弃，不影响其他记录。
+ * v1 = 13 个字段；v2（第 11 轮）= v1 + 第 14 个字段"是否按计划 + 按 App 明细"。没有明细的记录仍写成 v1（旧版本也能读）。
+ */
 object SessionCodec {
     private const val VERSION = "v1"
+    private const val VERSION2 = "v2"
 
-    fun encode(r: SessionRecord): String = listOf(
-        VERSION, r.startedAtMs, r.endedAtMs, URLEncoder.encode(r.profileName, "UTF-8"),
-        r.swipes, r.revisits, r.longDwells, r.shortSwipes, r.rhythmSessions, r.rests, r.manualPauses,
-        r.cause.name,
-        r.pauseReasons.entries.joinToString(",") { "${it.key.name}:${it.value}" },
-    ).joinToString("|")
+    fun encode(r: SessionRecord): String {
+        val v2 = r.apps.isNotEmpty() || r.planned
+        return (
+            listOf(
+                if (v2) VERSION2 else VERSION, r.startedAtMs, r.endedAtMs, URLEncoder.encode(r.profileName, "UTF-8"),
+                r.swipes, r.revisits, r.longDwells, r.shortSwipes, r.rhythmSessions, r.rests, r.manualPauses,
+                r.cause.name,
+                r.pauseReasons.entries.joinToString(",") { "${it.key.name}:${it.value}" },
+            ) + if (v2) listOf((if (r.planned) "P" else "-") + AppStatCodec.encode(r.apps)) else emptyList()
+            ).joinToString("|")
+    }
 
     fun decode(line: String): SessionRecord? {
         val p = line.split("|")
-        if (p.size != 13 || p[0] != VERSION) return null
+        val v2 = p.size == 14 && p[0] == VERSION2
+        if (!v2 && (p.size != 13 || p[0] != VERSION)) return null
         return try {
             val reasons = if (p[12].isBlank()) emptyMap() else p[12].split(",").associate {
                 val (k, v) = it.split(":")
@@ -110,6 +134,8 @@ object SessionCodec {
                 swipes = p[4].toInt(), revisits = p[5].toInt(), longDwells = p[6].toInt(), shortSwipes = p[7].toInt(),
                 rhythmSessions = p[8].toInt(), rests = p[9].toInt(), manualPauses = p[10].toInt(),
                 cause = EndCause.valueOf(p[11]), pauseReasons = reasons,
+                apps = if (v2) AppStatCodec.decode(p[13].drop(1)) else emptyList(),
+                planned = v2 && p[13].startsWith("P"),
             )
         } catch (_: Exception) {
             null

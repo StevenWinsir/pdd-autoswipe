@@ -89,6 +89,12 @@ fun MainScreen(
     onOpenTools: () -> Unit = {},
     onOpenRuleManager: () -> Unit = {},
     onOpenSamples: () -> Unit = {},
+    todayRows: List<PlanRow> = emptyList(),
+    versionNotices: List<Pair<String, String>> = emptyList(),
+    runMode: com.pddhelper.autoswipe.service.foreground.SchedulerController.RunMode? = null,
+    onStartPlan: () -> Unit = {},
+    onOpenPlan: () -> Unit = {},
+    onAckVersion: (String) -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -103,16 +109,15 @@ fun MainScreen(
 
         StatusCard(runState, permissions, gestureIssue, settings.ignorePageType, onIgnorePageType, onOpenCalibration)
 
-        RunControlCard(runState, stats, quickTest, fixedSeed, runMessage, onStart, onStop, onPause, onResume, onQuickTest, onFixedSeed)
+        // 第 11 轮主界面：顶部今日进度 → 开始按钮（按计划 / 当前 App）→ 方案与选项 → 权限清单 → 规则与工具
+        TodayCard(todayRows, taskRules, versionNotices, runContext, onOpenPlan, onAckVersion)
+
+        RunControlCard(runState, stats, quickTest, fixedSeed, runMessage, todayRows.any { it.item.enabled }, runMode, onStartPlan, onStart, onStop, onPause, onResume, onQuickTest, onFixedSeed)
 
         RunOptionsCard(
             profiles, activeId, settings, runState,
             onSelectProfile, onOverlayEnabled, onHideOverlayWhenRunning, onIgnorePageType, onDwellOverride, onStopSchedule, onOpenSettings,
         )
-
-        TaskRulesCard(taskRules, settings.enabledRules, runContext, onToggleRule)
-
-        RuleToolsCard(onOpenTools, onOpenRuleManager, onOpenSamples)
 
         Text("权限检查清单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         PermissionItem(
@@ -142,6 +147,10 @@ fun MainScreen(
             onClick = onOpenBattery,
         )
 
+        TaskRulesCard(taskRules, settings.enabledRules, runContext, onToggleRule)
+
+        RuleToolsCard(onOpenTools, onOpenRuleManager, onOpenSamples)
+
         Text("更多", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Button(onClick = onOpenCalibration, modifier = Modifier.fillMaxWidth()) { Text("页面校准（视频页被误判时用）") }
         Button(onClick = onOpenKeepAlive, modifier = Modifier.fillMaxWidth()) { Text("后台保活引导（防被系统清理）") }
@@ -154,6 +163,53 @@ fun MainScreen(
             RestrictedSettingsGuide(onOpenAppDetails)
         }
         Text("版本 $versionName", style = MaterialTheme.typography.bodySmall, color = Grey)
+    }
+}
+
+private val Amber = Color(0xFFB8860B)
+
+/**
+ * 今日进度（第 11 轮）：每日计划每一项的计数器/目标与完成状态；没有计划时列出已启用任务规则的今日进度。
+ * 规则健康度警告（黄）、不能运行的原因（红）、目标 App 版本变化提示（可"知道了"）。
+ */
+@Composable
+private fun TodayCard(
+    rows: List<PlanRow>,
+    taskRules: List<TaskRuleInfo>,
+    versionNotices: List<Pair<String, String>>,
+    runContext: String?,
+    onOpenPlan: () -> Unit,
+    onAckVersion: (String) -> Unit,
+) {
+    Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("今日进度", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                androidx.compose.material3.TextButton(onClick = onOpenPlan) { Text(if (rows.isEmpty()) "创建每日计划" else "编辑计划") }
+            }
+            runContext?.let { Text("当前：$it", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium) }
+            if (rows.isEmpty()) {
+                Text("还没有每日计划。计划 = 按顺序跑多个 App 的任务（如：抖音极速版看广告 → 快手极速版签到 → 拼多多刷 30 分钟）。", style = MaterialTheme.typography.bodySmall)
+                taskRules.forEach { r -> Text("${r.name}：${r.tasks.joinToString(" · ")}", style = MaterialTheme.typography.bodySmall) }
+            }
+            rows.forEachIndexed { i, r ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Dot(when { !r.item.enabled -> Grey; r.done -> Green; r.issues.isNotEmpty() -> Red; r.healthWarnings.isNotEmpty() -> Amber; else -> Grey })
+                    Column(Modifier.weight(1f)) {
+                        Text("${i + 1}. ${r.title}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(r.status + (r.today?.let { " · $it" } ?: "") + " · ${r.budget}", style = MaterialTheme.typography.bodySmall)
+                        r.issues.firstOrNull()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Red) }
+                        r.healthWarnings.firstOrNull()?.let { Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = Amber) }
+                    }
+                }
+            }
+            versionNotices.forEach { (pkg, msg) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("⚠ $msg", style = MaterialTheme.typography.bodySmall, color = Amber, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.TextButton(onClick = { onAckVersion(pkg) }) { Text("知道了") }
+                }
+            }
+        }
     }
 }
 
@@ -185,6 +241,9 @@ private fun RunControlCard(
     quickTest: Boolean,
     fixedSeed: Boolean,
     runMessage: String?,
+    hasPlan: Boolean,
+    runMode: com.pddhelper.autoswipe.service.foreground.SchedulerController.RunMode?,
+    onStartPlan: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onPause: () -> Unit,
@@ -198,9 +257,20 @@ private fun RunControlCard(
     Card {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("运行控制", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("点“开始”后切换到任意视频 App（拼多多、抖音、快手、B 站等）的视频页即可；回到桌面/本应用、灭屏、横屏会自动暂停。拼多多另有页面识别。", style = MaterialTheme.typography.bodySmall)
+            Text(
+                "“按计划运行”：依次打开计划里的 App 跑完各自的预算，全部完成后自动停止。" +
+                    "“只跑当前 App”：点了之后切换到任意视频 App（拼多多、抖音、快手、B 站等），按它的规则运行（与以前的“开始”相同）。" +
+                    "回到桌面/本应用、灭屏会自动暂停。",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onStart, enabled = canStart) { Text("开始") }
+                Button(onClick = onStartPlan, enabled = canStart && hasPlan, modifier = Modifier.weight(1f)) { Text("按计划运行") }
+                OutlinedButton(onClick = onStart, enabled = canStart, modifier = Modifier.weight(1f)) { Text("只跑当前 App") }
+            }
+            if (active && runMode != null) {
+                Text(if (runMode == com.pddhelper.autoswipe.service.foreground.SchedulerController.RunMode.PLAN) "正在按计划运行" else "正在运行当前 App", style = MaterialTheme.typography.bodySmall)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (runState == RunState.ManualPaused) Button(onClick = onResume) { Text("继续") }
                 else OutlinedButton(onClick = onPause, enabled = active) { Text("暂停") }
                 OutlinedButton(onClick = onStop, enabled = active) { Text("停止") }
@@ -220,7 +290,7 @@ private fun RunControlCard(
                 Switch(fixedSeed, onFixedSeed, enabled = canStart)
                 Text("  调试：固定随机种子", style = MaterialTheme.typography.bodySmall)
             }
-            if (runState == RunState.Stopped) Text("已停止；再次点“开始”会重新开始。", style = MaterialTheme.typography.bodySmall)
+            if (runState == RunState.Stopped) Text("已停止；再次开始会重新开始（按计划运行时，今天已完成的项会跳过）。", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

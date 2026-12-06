@@ -43,6 +43,10 @@ class RunBudget(
     /** 暂停与休息的累计时长（第 9 轮：任务预算只计运行中时间）。 */
     private var notRunningMs = 0L
 
+    /** 正在暂停/休息的起点（第 11 轮：运行中别的协程读 [runningMs] 时扣掉进行中的这一段）。 */
+    @Volatile
+    private var idleSince: Long? = null
+
     private val _nextSwipeAtMs = MutableStateFlow<Long?>(null)
 
     /** 下一次滑动的预计时刻（单调时钟毫秒）；暂停/休息/空档时为 null。供悬浮窗倒计时（2.5）。 */
@@ -71,6 +75,7 @@ class RunBudget(
         stats.update { it.copy(rests = it.rests + 1) }
         log.log("rest start, length=${restMs}ms")
         val restStart = clock.nowMs()
+        idleSince = restStart
         val restDeadline = restStart + restMs
         try {
             while (state.value == RunState.Resting) {
@@ -82,6 +87,7 @@ class RunBudget(
             }
         } finally {
             notRunningMs += clock.nowMs() - restStart
+            idleSince = null
         }
         if (state.value == RunState.Resting) dispatch(RunEvent.RestFinished)
         // 休息被暂停打断时也开新会话：休息的目的已达到，且暂停时长会被顺延计入
@@ -101,7 +107,10 @@ class RunBudget(
     }
 
     /** 本次运行"运行中"的累计时长（不含暂停与休息），任务的分钟预算用它计时。 */
-    fun runningMs(): Long = clock.nowMs() - startedAt - notRunningMs
+    fun runningMs(): Long {
+        val now = clock.nowMs()
+        return now - startedAt - notRunningMs - (idleSince?.let { now - it } ?: 0L)
+    }
 
     /**
      * 等到状态为"运行中"。暂停期间挂起，并把会话/总上限的截止时间顺延暂停时长。
@@ -117,11 +126,12 @@ class RunBudget(
                         sessionDeadline += d
                         totalDeadline += d
                         notRunningMs += d
+                        idleSince = null
                     }
                     return true
                 }
                 is RunState.AutoPaused, RunState.ManualPaused, RunState.Resting -> {
-                    if (pausedAt == null) pausedAt = clock.nowMs()
+                    if (pausedAt == null) pausedAt = clock.nowMs().also { if (idleSince == null) idleSince = it }
                     state.first { it != s }
                 }
                 else -> return false

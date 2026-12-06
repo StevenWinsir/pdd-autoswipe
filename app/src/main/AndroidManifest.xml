@@ -79,6 +79,12 @@
             android:name=".app.ui.SamplesActivity"
             android:exported="false" />
 
+        <!-- 第 11 轮：每日计划 -->
+        <activity
+            android:name=".app.ui.PlanEditorActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".service.accessibility.SwipeAccessibilityService"
             android:exported="false"

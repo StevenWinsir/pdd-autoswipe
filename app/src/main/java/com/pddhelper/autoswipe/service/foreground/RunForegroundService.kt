@@ -156,16 +156,23 @@ class RunForegroundService : Service() {
             if (prev != RunState.Stopped && now == RunState.Stopped) {
                 delay(300) // 停止原因在状态变化之后几毫秒内写入
                 val cause = SchedulerController.stopCause.value
-                if (cause == SchedulerController.StopCause.TIMER || cause == SchedulerController.StopCause.LIMIT || cause == SchedulerController.StopCause.TASKS_DONE) {
+                if (cause == SchedulerController.StopCause.TIMER || cause == SchedulerController.StopCause.LIMIT ||
+                    cause == SchedulerController.StopCause.TASKS_DONE || cause == SchedulerController.StopCause.PLAN_DONE
+                ) {
                     val why = when (cause) {
                         SchedulerController.StopCause.TIMER -> "已到设定的停止时间"
                         SchedulerController.StopCause.TASKS_DONE -> "任务已全部完成"
+                        SchedulerController.StopCause.PLAN_DONE -> "今日计划已全部执行完"
                         else -> "已达到总运行上限"
                     }
+                    val detail = if (cause == SchedulerController.StopCause.PLAN_DONE) {
+                        com.pddhelper.autoswipe.service.foreground.PlanSummary.text(SchedulerController.planReports.value)
+                    } else "本次共上滑 ${SchedulerController.stats.value.swipes} 次"
                     val n = NotificationCompat.Builder(this, CHANNEL_ALERT)
                         .setSmallIcon(R.drawable.ic_notification)
                         .setContentTitle("已自动停止")
-                        .setContentText("$why，本次共上滑 ${SchedulerController.stats.value.swipes} 次")
+                        .setContentText("$why，$detail")
+                        .setStyle(NotificationCompat.BigTextStyle().bigText("$why，$detail"))
                         .setContentIntent(openAppIntent())
                         .setAutoCancel(true)
                         .build()

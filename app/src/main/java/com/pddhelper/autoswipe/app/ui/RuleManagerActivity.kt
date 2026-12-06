@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 规则管理页（第 10 轮，交接书第 5 节第 10 轮任务 4）：列表（名称、版本、包名、启用开关、健康度占位）、
+ * 规则管理页（第 10 轮，交接书第 5 节第 10 轮任务 4）：列表（名称、版本、包名、启用开关、健康度（第 11 轮）与 App 版本变化提示）、
  * 导入（文件选择器 / 剪贴板，先校验并一次列出全部错误）、导出、编辑、删除。
  * 导入的规则存在应用私有目录；同 id 的导入规则遮住内置规则，删除后内置规则恢复。
  */
@@ -188,7 +188,26 @@ private fun RuleManagerScreen(onBack: () -> Unit) {
                         else -> "内置"
                     }
                     Text("来源：$src · ${if (rule.canClick) "会点击" else "只上滑"} · 任务：${rule.tasks.joinToString(" → ") { it.name }}", style = MaterialTheme.typography.bodySmall)
-                    Text("健康度：—（第 11 轮统计）", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9E9E9E))
+                    // 第 11 轮：规则健康度（近 7 天）与目标 App 版本变化
+                    val health = remember(rule.id, set) { com.pddhelper.autoswipe.service.foreground.SchedulerController.health(rule) }
+                    Text(
+                        "健康度：" + health.summary().removePrefix("近 7 天："),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (health.healthy) Color(0xFF9E9E9E) else Color(0xFFB8860B),
+                    )
+                    health.warnings.forEach { Text("⚠ $it（按计划运行时默认跳过）", style = MaterialTheme.typography.bodySmall, color = Color(0xFFB8860B)) }
+                    if (!rule.isWildcard) {
+                        val notices = remember(rule.id, set) { com.pddhelper.autoswipe.service.foreground.SchedulerController.versionNotices(listOf(rule)) }
+                        notices.forEach { (pkg, msg) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("⚠ $msg", style = MaterialTheme.typography.bodySmall, color = Color(0xFFB8860B), modifier = Modifier.weight(1f))
+                                androidx.compose.material3.TextButton(onClick = {
+                                    com.pddhelper.autoswipe.service.foreground.SchedulerController.acknowledgeVersion(pkg)
+                                    refresh()
+                                }) { Text("知道了") }
+                            }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             context.startActivity(Intent(context, RuleEditorActivity::class.java).putExtra(RuleEditorActivity.EXTRA_RULE_ID, rule.id))

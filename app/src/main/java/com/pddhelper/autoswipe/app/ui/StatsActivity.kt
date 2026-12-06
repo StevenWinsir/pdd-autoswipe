@@ -115,6 +115,8 @@ private fun StatsScreen(onBack: () -> Unit) {
             }
         }
 
+        AppSummaryCard(records)
+
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Text("最近会话（${records.size}）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (records.isNotEmpty()) TextButton(onClick = { confirmClear = true }) { Text("清空") }
@@ -159,9 +161,56 @@ private fun SessionCard(r: SessionRecord, expanded: Boolean, onToggle: () -> Uni
                     Text("自动暂停原因分布", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     shares.forEach { Text("• ${it.reason.label}：${it.count} 次（${it.percent}%）", style = MaterialTheme.typography.bodyMedium) }
                 }
+                if (r.apps.isNotEmpty()) {
+                    Text(if (r.planned) "按计划运行 · 各项明细" else "按 App / 任务明细", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    r.apps.forEach { a -> Text("• " + appLine(a), style = MaterialTheme.typography.bodyMedium) }
+                }
                 Text("日志标记：[RUN ${r.tag()}]", style = MaterialTheme.typography.bodySmall)
             } else {
                 Text("点击查看详情", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+/** 一行明细："抖音极速版 · 看广告领奖励：12 分 30 秒 · ad_reward +3 · L1×2 L3×1 · 暂停 1 次 · 已完成"。 */
+private fun appLine(a: com.pddhelper.autoswipe.stats.AppStat): String = buildList {
+    add("${a.ruleName} · ${a.taskName}：${StatsFormat.duration(a.runningMs)}")
+    a.counts.forEach { (k, v) -> add("$k +$v") }
+    if (a.recoveries.isNotEmpty()) add(a.recoveries.toSortedMap().entries.joinToString(" ") { "L${it.key}×${it.value}" })
+    val p = a.pauses.values.sum()
+    if (p > 0) add("自动暂停 $p 次（" + a.pauses.entries.joinToString("、") { "${it.key.label} ${it.value}" } + "）")
+    a.result?.let { add(it.label) }
+}.joinToString(" · ")
+
+/**
+ * 按 App 汇总（第 11 轮，交接书 2.11）：最近 7 天各 App 的运行时长、计数器增加、恢复阶梯次数、自动暂停次数，
+ * 以及规则健康度（2.10）。只统计记录了明细的运行（v2.2.0 起）。
+ */
+@Composable
+private fun AppSummaryCard(records: List<SessionRecord>) {
+    val since = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+    val sums = remember(records) { com.pddhelper.autoswipe.stats.AppStatsAggregate.byApp(records.filter { it.startedAtMs >= since }) }
+    val rules = remember { com.pddhelper.autoswipe.service.foreground.SchedulerController.ruleSet().first }
+    Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("按 App（近 7 天）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (sums.isEmpty()) Text("还没有按 App 的统计（v2.2.0 起记录）。", style = MaterialTheme.typography.bodySmall)
+            sums.forEach { s ->
+                Text(s.ruleName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                val parts = buildList {
+                    add("运行 ${StatsFormat.duration(s.runningMs)}")
+                    s.counts.forEach { (k, v) -> add("$k +$v") }
+                    if (s.recoveries.isNotEmpty()) add("恢复 " + s.recoveries.toSortedMap().entries.joinToString(" ") { "L${it.key}×${it.value}" })
+                    if (s.pauses > 0) add("自动暂停 ${s.pauses} 次")
+                }
+                Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                if (s.tasks.size > 1) s.tasks.forEach { t -> Text("  · ${t.taskName}：${StatsFormat.duration(t.runningMs)}" + t.counts.entries.joinToString("") { " · ${it.key} +${it.value}" }, style = MaterialTheme.typography.bodySmall) }
+                rules?.byId(s.ruleId)?.let { rule ->
+                    val h = com.pddhelper.autoswipe.service.foreground.SchedulerController.health(rule)
+                    Text(h.summary(), style = MaterialTheme.typography.bodySmall, color = if (h.healthy) androidx.compose.ui.graphics.Color(0xFF9E9E9E) else androidx.compose.ui.graphics.Color(0xFFB8860B))
+                    h.warnings.forEach { Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = androidx.compose.ui.graphics.Color(0xFFB8860B)) }
+                }
             }
         }
     }

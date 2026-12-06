@@ -44,6 +44,8 @@ object AppData {
     private val K_CAL_POS = stringPreferencesKey("calib_pos")
     private val K_CAL_NEG = stringPreferencesKey("calib_neg")
     private val K_ENABLED_RULES = androidx.datastore.preferences.core.stringSetPreferencesKey("enabled_rules")
+    private val K_PLAN = stringPreferencesKey("day_plan")
+    private val K_APP_VERSIONS = stringPreferencesKey("app_versions_ack")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null
@@ -59,6 +61,16 @@ object AppData {
     val activeId: StateFlow<String> = _activeId.asStateFlow()
 
     val activeProfile: ParamProfile get() = _profiles.value.find(_activeId.value) ?: _profiles.value.default
+
+    private val _plan = MutableStateFlow(com.pddhelper.autoswipe.automation.plan.DayPlan())
+
+    /** 第 11 轮：每日计划。 */
+    val plan: StateFlow<com.pddhelper.autoswipe.automation.plan.DayPlan> = _plan.asStateFlow()
+
+    private val _appVersions = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** 第 11 轮：目标 App 已确认过的版本（包名 → versionName），版本变化提示用。 */
+    val appVersions: StateFlow<Map<String, String>> = _appVersions.asStateFlow()
 
     @Synchronized
     fun init(context: Context) {
@@ -86,6 +98,10 @@ object AppData {
             calibNegatives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_NEG]),
             enabledRules = prefs[K_ENABLED_RULES].orEmpty(),
         )
+        _plan.value = com.pddhelper.autoswipe.automation.plan.DayPlanCodec.decode(prefs[K_PLAN])
+        _appVersions.value = prefs[K_APP_VERSIONS].orEmpty().lineSequence().mapNotNull { l ->
+            l.split('=', limit = 2).takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] }
+        }.toMap()
         // 升级后用已保存的样本按最新学习规则重算一次，不必让用户重新校准
         _settings.value.let { st ->
             if (st.calibPositives.size >= com.pddhelper.autoswipe.guard.VideoRuleLearner.MIN_POSITIVES) {
@@ -115,6 +131,23 @@ object AppData {
             persist { it[K_PROFILES] = ProfileCodec.encode(r.state.custom); it[K_DEFAULT] = r.state.defaultId }
         }
         return r
+    }
+
+    /** 修改每日计划并持久化（第 11 轮）。 */
+    @Synchronized
+    fun updatePlan(transform: (com.pddhelper.autoswipe.automation.plan.DayPlan) -> com.pddhelper.autoswipe.automation.plan.DayPlan) {
+        val p = transform(_plan.value)
+        _plan.value = p
+        persist { it[K_PLAN] = com.pddhelper.autoswipe.automation.plan.DayPlanCodec.encode(p) }
+    }
+
+    /** 记下（确认）目标 App 的版本（第 11 轮）。 */
+    @Synchronized
+    fun acknowledgeAppVersions(update: Map<String, String>) {
+        val m = _appVersions.value + update
+        if (m == _appVersions.value) return
+        _appVersions.value = m
+        persist { it[K_APP_VERSIONS] = m.entries.sortedBy { e -> e.key }.joinToString("\n") { e -> "${e.key}=${e.value}" } }
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
