@@ -147,6 +147,8 @@ fun MainScreen(
             onClick = onOpenBattery,
         )
 
+        VisionCard()
+
         TaskRulesCard(taskRules, settings.enabledRules, runContext, onToggleRule)
 
         RuleToolsCard(onOpenTools, onOpenRuleManager, onOpenSamples)
@@ -328,6 +330,32 @@ private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, gest
                         OutlinedButton(onClick = onOpenCalibration) { Text("去校准") }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 视觉兜底状态（第 12 轮）：Android 8～10 上明确告诉用户不可用（降级提示）；11+ 上显示最近一次截图/OCR 的问题（如升级后需重开无障碍服务）。
+ * 不是权限，不需要用户操作就能用；只在节点树里找不到目标时才按需截图。
+ */
+@Composable
+private fun VisionCard() {
+    val problem = com.pddhelper.autoswipe.vision.VisionSupport.problem()
+    Card {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Dot(if (problem == null) Green else Amber)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("视觉兜底（截图 + 离线 OCR）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    problem ?: "可用：规则里的 ocr: 选择器、节点里找不到的“×”按钮会按需截图并在本机识别，截图不保存",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (problem == null) Color.Unspecified else Amber,
+                )
             }
         }
     }

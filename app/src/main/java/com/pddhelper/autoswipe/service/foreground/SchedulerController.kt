@@ -221,6 +221,7 @@ object SchedulerController {
             limits = rule.defaults.capture,
             counter = { counters.get(rule.id, it) },
             allowLandscape = rule.defaults.allowLandscape,
+            ocrFallback = rule.defaults.ocrFallback,
         )
     }
 
@@ -385,10 +386,13 @@ object SchedulerController {
         val counters = com.pddhelper.autoswipe.data.CounterPrefs.counters(appCtx)
         val executor = ActionExecutor(feeds, actuator, engineRandom, RunStateHub.state, RunStateHub::dispatch, log, clicker, dwellFeeds)
         val sharedContext = MutableStateFlow(RunContext())
+        // 第 12 轮：视觉兜底（Android 11+）。只在规则需要时截图；日志只有尺寸、行数、耗时、内存，不含识别到的文字
+        val vision = com.pddhelper.autoswipe.vision.RunVision { DebugLog.write("[RUN $tag] $it") }
         val makeRunner: (RuleSet, String?) -> AppRunner = { ruleSet, planLabel -> AppRunner(
             rules = ruleSet,
             snapshots = SnapshotProvider {
-                SwipeAccessibilityService.instance?.let { AccessibilitySnapshotProvider(it).capture() } ?: ScreenSnapshot(foregroundPackage = null)
+                SwipeAccessibilityService.instance?.let { AccessibilitySnapshotProvider(it, vision = vision.sourceFor(it)).capture() }
+                    ?: ScreenSnapshot(foregroundPackage = null)
             },
             eligibleForWildcard = { GuardEvaluator.isVideoApp(it.foregroundPackage, it.foregroundIsHome, guardConfig) },
             env = { rule ->
@@ -396,6 +400,7 @@ object SchedulerController {
                     setting = { it == RuleContext.SETTING_IGNORE_PAGE_TYPE && AppData.settings.value.ignorePageType },
                     presets = pddPreset,
                     limits = rule.defaults.capture,
+                    ocrFallback = rule.defaults.ocrFallback,
                 )
             },
             executor = executor,
@@ -493,6 +498,8 @@ object SchedulerController {
                 if (planRunner != null) planRunner.run() else runner.run()
             } finally {
                 health.flush()
+                vision.stats.summary()?.let { DebugLog.write("[RUN $tag] $it") }
+                vision.close()
                 guardJob.cancel(); timer.cancel(); switcher.cancel(); countdown.cancel(); recorder.cancel(); context.cancel()
                 if (this@SchedulerController.guard === guard) this@SchedulerController.guard = null
                 forward.cancel()

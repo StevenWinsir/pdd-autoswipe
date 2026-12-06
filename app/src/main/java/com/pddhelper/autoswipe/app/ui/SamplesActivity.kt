@@ -96,7 +96,8 @@ private fun SamplesScreen(onBack: () -> Unit) {
         Text(
             "在目标 App 里用工具条的“采样”保存当前页面。分组 = 规则 id、文件名 = 场景名_序号，与测试夹具目录 " +
                 "src/test/resources/fixtures/<规则id>/<场景>_<序号>.json 一致（none = 应认不出）。导出到“下载/${SceneSamples.EXPORT_DIR}/”，整个目录拷进测试资源即可。" +
-                "采样文件含页面文字，只存在本应用私有目录，导出后注意不要外传。",
+                "采样文件含页面文字，只存在本应用私有目录，导出后注意不要外传。" +
+                "“采样+截图”（Android 11+）会同时保存同名 .png 截图并在 json 里写入 OCR 结果，截图可能包含个人信息。",
             style = MaterialTheme.typography.bodySmall,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -117,7 +118,7 @@ private fun SamplesScreen(onBack: () -> Unit) {
                     })
                     Column(Modifier.weight(1f)) {
                         Text("${s.group}/${s.name}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                        Text("${s.sizeKb} KB · ${r.check}", style = MaterialTheme.typography.bodySmall)
+                        Text("${s.sizeKb} KB" + (if (s.hasShot) " · 含截图" else "") + " · ${r.check}", style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(onClick = { renaming = s }) { Text("改名") }
                 }
@@ -171,7 +172,13 @@ private fun SamplesScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmExport = emptyList() },
             title = { Text("导出 ${confirmExport.size} 份采样？") },
-            text = { Text("文件中含页面文字（可能有昵称、金币数等），导出到“下载”目录后其他应用也能读到，注意不要外传。") },
+            text = {
+                val shots = confirmExport.count { it.hasShot }
+                Text(
+                    "文件中含页面文字（可能有昵称、金币数等），导出到“下载”目录后其他应用也能读到，注意不要外传。" +
+                        if (shots > 0) "\n\n其中 $shots 份附带截图：截图可能包含昵称、头像、余额、消息等个人信息，导出前请确认。" else "",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     val l = confirmExport

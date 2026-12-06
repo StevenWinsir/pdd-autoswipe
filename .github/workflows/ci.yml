@@ -42,7 +42,21 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
       - name: Verify no network permission
         run: |
-          ! grep -R "android.permission.INTERNET" app/src/main/AndroidManifest.xml
+          # 源清单：网络权限只允许以 tools:node="remove" 出现（第 12 轮：去掉 ML Kit 传递依赖合并进来的权限）
+          if grep -nE 'android.permission.(INTERNET|ACCESS_NETWORK_STATE)' app/src/main/AndroidManifest.xml | grep -v 'tools:node="remove"'; then
+            echo "::error::source manifest declares a network permission"; exit 1
+          fi
+          # 最终 APK（合并后的清单）：不得有任何网络相关权限
+          for apk in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+            echo "== $apk"
+            perms=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump permissions "$apk")
+            echo "$perms"
+            if echo "$perms" | grep -E 'android.permission.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|CHANGE_NETWORK_STATE|CHANGE_WIFI_STATE)'; then
+              echo "::error::$apk requests a network permission"; exit 1
+            fi
+          done
+      - name: Report APK size
+        run: ls -l app/build/outputs/apk/release/*.apk app/build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: release-apk

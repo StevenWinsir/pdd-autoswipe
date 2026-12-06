@@ -610,3 +610,59 @@
 **给下一轮的提醒（第 12 轮：视觉兜底）**
 - OCR 命中的点击同样要计入 `RunObserver`（expect/恢复）与健康度；`ocr:` 选择器在计划项里与节点选择器一视同仁。
 - 计划里如果有横屏广告的 App，守卫的横屏放行仍按"前台 App 的规则"判断，计划项的派生规则与原规则同 id，行为一致。
+
+## 第 12 轮：视觉兜底（Android 11+，v2.3.0，2026-12-06）
+
+**目标**（`handoff_unified.md` 第 5 节 / 2.12）：覆盖节点树里拿不到内容的页面（WebView 活动页、自绘广告）。
+
+**新增：纯逻辑（JVM 可测，`vision/` 与引擎接入）**
+- `vision/VisionModel`：`OcrLine`（文字 + 屏幕像素框 + 词块）、`OcrResult`、`GrayImage`（缩小灰度图 + 换算比例）、`VisionFrame`（一帧截图：灰度图截图时算好，**OCR 按需执行并在帧内缓存**）、`VisionSource`（截图来源接口）、`VisionThrottle`（两次截图 ≥ 1 s；连续失败 3 次冷却 1 min）、`VisionStats`（截图次数/失败、OCR 次数与平均/最大耗时、模板比对命中、内存峰值 → 运行结束一行 `VISION …` 日志，不含任何文字）。
+- `vision/OcrSelector`：`preset: "ocr:<文字>"`（包含）与 `preset: "ocr"` + `text` / `textAny` / `textContains` / `textRegex`（OCR 版本）+ `region` / `index`。比较前去空白；`textRegex` 先原文后去空白；整行/词块全等取其框，包含/正则把点击框**收窄到命中的几个字**（有词块按词块，否则按字宽比例）；命中按阅读顺序排序。
+- `vision/CloseIconTemplate`："×"灰度模板比对（不引入 OpenCV）：候选区域 = 弹窗卡片右上角 / 卡片正下方（与节点版 `closeIcon` 位置条件一致），没有弹窗时屏幕右上 30%；6 种尺寸 × 2 种笔画粗细的二值对角线模板，NCC 用积分图 + 只累加笔画像素。判定：整体 |NCC| ≥ 0.55、两条对角线各自 ≥ 0.35 且符号一致（排除"/"）、窗口对比度足够、左右隔一格的窗口都"安静"（排除一行文字里形似"文""义"的字，同时放过圆圈里的"×"）。
+- `ScreenSnapshot`：新增 `vision` 来源（构造参数放在 `loader` 之前，旧代码的尾随 lambda 写法不受影响）、`visionFrame()`（**同一快照至多截一次图**）、`loadedFrame`、`ocrLines()`、`textSparse()`（带文字节点 < 3 个）；`ScreenSnapshot.of(frame = …)` 给测试用。`SnapshotFingerprint.of(snapshot, limits)`：快照已做过 OCR 时把识别文字算进指纹（自绘页面节点不变、画面在变时看门狗不误判），不会为了算指纹去截图。
+- `SelectorEvaluator`：`TapTarget.Visual`（框 + 来源 OCR/TEMPLATE + 命中行）；`ocr:` 选择器走 OCR（视觉不可用 = 不命中）；`ocrFallback`（规则 `defaults.ocrFallback`，默认关）且节点树几乎没有文字时，只含文字字段的选择器改用 OCR（`exists` 与 `tap` 都生效，经 `MatchEnv.ocrFallback`）；`target()` 里的 `closeIcon` 节点找不到时走模板兜底（**只在要点击时**，条件判断里不截图）；OCR 行落在本应用悬浮窗/无障碍覆盖层里的一律剔除（悬浮窗上"看广告 · 广告播放中"不能被 `ocr:看广告` 当成目标）。
+- `ClickSafety.checkVisual`（视觉目标的安全闸门，比节点更保守）：前台包名；目标中心处**最上层窗口**必须是前台 App 的应用窗口（取不到窗口信息就不点）；禁点词检查 OCR 命中的**整行**、与目标框相交的 OCR 行、与目标框相交的节点自身文字、中心处可点击控件（不是整页容器时）的整棵子树；非关闭类目标再看目标框四周放大一半的 OCR 行与**同一水平带**上的其他 OCR 行（"下载XX领金币 …… 去完成"不点）；关闭类（模板"×"、"以后再说/关闭/跳过…"）不看邻居（升级弹窗里"以后再说"旁边就是"立即下载"），同一 OCR 行里有别的词时只看命中的词；频率上限照常。`ApprovedTap` 仍只有**一处**签发（节点与视觉两条路径共用私有 `approve()`，`NoBypassTest` 不变）。视觉点击没有节点：`nodePath = null`，执行器走手势点按（悬浮窗禁区、守卫发前确认照常）。
+- `PopupHandler` 第 3 层：节点"×"找不到时，**只对"确定的"弹窗形态**（独立窗口/Dialog 类名）做模板兜底；"居中卡片"只是几何推测，不为它截图。
+- `RuleParser`：`ocr` / `ocr:<文字>` 预设的校验（只能与文字字段 + region/index 组合、不能作参照控件、`ocr:` 后不能为空、单独的 `ocr` 至少一个文字字段）；`defaults.ocrFallback`；用到视觉时警告一次"需要 Android 11+"。`Rule.allSelectors()` / `Rule.usesVision`。
+- `SnapshotJson`：可选字段 `ocr`（行 + 框 + 词块）。采样附带截图时写入，夹具里有它时快照就带 OCR 结果；格式号不变，旧版本读到会忽略。
+
+**新增：Android**
+- 依赖 `com.google.mlkit:text-recognition-chinese:16.0.1`（内置模型，离线，不依赖 Play 服务）。清单用 `tools:node="remove"` 去掉它传递带进来的 `INTERNET` / `ACCESS_NETWORK_STATE`（已核对 datatransport 2.2.6 字节码：调度与上传都在 `SafeLoggingExecutor` / `DefaultScheduler` 的 `catch (Exception)` 里，排不上任务不会崩）；`abiFilters` 只保留 `arm64-v8a` / `armeabi-v7a`。
+- 无障碍配置 `canTakeScreenshot="true"`；服务描述补充"Android 11+ 找不到目标时临时截屏、本机离线识别、不保存截图"。
+- `vision/Screenshots`（`takeScreenshot` 同步封装，后台线程、超时 2.5 s、错误码转中文说明，`NO_ACCESSIBILITY_ACCESS` 提示"关闭再重新开启一次无障碍服务"）、`vision/ScreenshotVisionSource`（频率控制、方向不一致时不用、同一时间只持有一张全尺寸位图：OCR 后立即回收，否则下次截图/结束时回收；每次截图/OCR 写 `vision shot` / `vision ocr lines=… ms heapMb=…` 日志）、`vision/MlKitOcr`（识别器按需创建、运行结束释放；初始化/ABI 失败不崩溃，记原因）、`vision/RunVision`（一次运行一个；服务重连换实例）、`VisionSupport`（状态与降级提示）。
+- `SchedulerController`：运行时快照带视觉来源；结束时写 `VISION shots=… fails=… shotAvgMs=… ocr=… ocrAvgMs=… ocrMaxMs=… template=命中/次数 heapPeakMb=…` 并释放。
+- 规则工具：工具条"采样+截图"（API 30+；先藏起工具条再截，json 写入 OCR、同名 `.png` 另存；改名/删除/导出跟着走）；"试匹配"带视觉（能检查 `ocr:` 选择器与模板兜底）；采样管理页显示"含截图"，导出确认框与结果提示"截图可能包含昵称、头像、余额等个人信息"。
+- 主界面权限清单下新增"视觉兜底"状态卡片（Android 8～10：不可用的降级提示；11+：可用或最近一次截图/OCR 的问题）；规则管理页对用到视觉的规则标注，Android 8～10 上黄字提示。
+- 点击测试页：新增两块 Canvas 自绘按钮（`clearAndSetSemantics`，节点树里没有文字）；自动测试第 7 项 `ocr:领取奖励` 截图识别并点中（计数 +1）、第 8 项 `ocr:立即下载` 被安全闸门拦截并暂停；结束时显示本次的 `VISION` 统计行。
+- CI：无网络权限检查改为检查**最终 APK**（debug + release，`aapt2 dump permissions`），源清单只允许 `tools:node="remove"` 形式；新增 APK 体积输出。
+
+**APK 体积**（release，R8，本机构建）：v2.2.0 = 1.78 MB → v2.3.0 = **22.18 MB（+20.4 MB）**：OCR 原生库 17.0 MB（arm64-v8a 11.1 + armeabi-v7a 6.8，不压缩存放）、模型 1.8 MB、dex +0.3 MB。不加 ABI 过滤时为 45.3 MB。已写进 README。
+
+**设计选择 / 与交接书不同或更具体的地方**
+- `textRegex` 的 OCR 版本写成 `{ "preset": "ocr", "textRegex": … }`（文字字段 + `preset: "ocr"`），`ocr:<文字>` 是"包含"的简写；比单独再造一套 `ocrRegex` 字段少。
+- `ocrFallback` 默认关：交接书"节点树为空/极少时触发"做成规则级开关，避免老规则在空白加载页上每轮截图。显式 `ocr:` 选择器不受开关影响。
+- 模板兜底不在条件（`exists`）里做，只在要点击时；全局弹窗拦截只对强弹窗形态做。
+- "×"模板命中的点击视为关闭类（不看邻居），但仍检查目标框里的 OCR 文字与节点文字。
+- 采样截图存 PNG（无损，夹具可再加工），每份约几百 KB～1 MB；采样总数上限 200 不变。
+
+**测试**：426/426（旧 376 项中只有 `RuleParserTest` 里 2 处"`ocr:` 必须报暂不支持（第 12 轮）"的断言随功能落地改为"已接受/组合非法时报错"，其余一项未改；新增 50 项）。
+- `CloseIconTemplateTest`（12，合成截图）：卡片右上角深色细"×"、遮罩上浅色粗"×"、卡片下方圆圈"×"、浅灰低对比"×"、无弹窗只搜屏幕右上角（左上角的不找）、空卡片、一行形似"×"的字、单条斜线、"+"号、区域优先级、区域位置、耗时上限。
+- `OcrSelectorTest`（9）：包含/阅读顺序、包含收窄点击框、整行与词块全等、去空白、`textRegex`（原文/去空白/整行）、组合、`region` / `index`、词块收窄、辅助函数。
+- `VisionThrottleTest`（4）：最小间隔、失败冷却与成功清零、统计日志格式、帧内 OCR 只跑一次。
+- `VisionEngineTest`（20，含夹具 `fixtures/_vision/`）：节点树里没有的"领取"用 `ocr:` 找到并放行（手势点按、日志不含文字）；**夹具验收：OCR 认出"立即下载"被拦截**；同一行说明含"下载"的"去完成"被拦截；悬浮窗文字不当目标；升级弹窗"以后再说 立即下载"同一 OCR 行——"以后再说"放行、"立即下载"拦截；目标在系统窗口下/没有窗口信息时拦截；目标处节点含禁点词时拦截；频率上限；普通选择器一张图都不截；一个快照至多截一次；没有视觉时 `ocr:` 不命中；`ocrFallback` 的触发条件（开关、只含文字字段、节点稀疏、场景条件）；`closeIcon` 模板兜底定位与放行；`PopupHandler` 对强弹窗模板兜底直接点、不按返回；模板命中处 OCR 有"下载"时拦截；场景用 OCR 识别、没有截图时落到下一个场景；指纹含 OCR；json 往返与旧夹具兼容；内置规则不用视觉。
+- `RuleParserRound12Test`（5）：各种合法写法与 Android 11+ 提示只出现一次；非法组合/空文字/参照控件/未知预设；`ocrFallback`；`closeIcon` 不算用到视觉；内置规则。
+- `assembleDebug` / `assembleRelease`（R8）通过；两个 APK 的 `aapt2 dump permissions` 都没有网络权限。
+
+**未做/待验证（真机）**
+- [ ] 找一个节点树里看不到"领取"按钮文字的真实页面，用 `ocr:领取` 规则成功点击（**可先用点击测试页第 7 项**：Canvas 自绘、节点里没有文字，同一条截图 → OCR → 安全闸门 → 手势点按路径）。
+- [ ] 单轮 OCR 耗时、内存峰值：看调试日志 `vision ocr … ms heapMb=…` 与结束行 `VISION … ocrAvgMs ocrMaxMs heapPeakMb`；连续运行 30 分钟（规则里放一个每轮都要 OCR 的场景）确认 `heapMb` 没有持续上涨。
+- [ ] OCR 识别到"立即下载"时被拦截：点击测试页第 8 项（单测已用夹具覆盖）。
+- [ ] 从 v2.2 覆盖升级后截图能力是否需要重开无障碍服务（Redmi R70 与一台 Android 14+ 各试一次；若报 `NO_ACCESSIBILITY_ACCESS`，主界面会提示）。
+- [ ] 横屏激励广告上的截图方向（`ScreenshotResult` 的缓冲区方向）：方向不一致时引擎不用这张图（日志 `orientation mismatch`），需真机确认横屏下是否能正常 OCR。
+- [ ] 去掉网络权限后 ML Kit 首次初始化、长时间运行没有异常日志（datatransport 遥测排不上任务应被库内部吞掉）。
+- [ ] "×"模板在真实弹窗上的命中率与误点：先在"试匹配"里看高亮位置，再开启运行。
+
+**给下一轮的提醒（第 13 轮：长稳与收尾）**
+- 长稳测试时打开调试日志，关注 `VISION` 行的 `heapPeakMb` 与 `ocrMaxMs`；OCR 很慢（> 1.5 s）的机型可考虑把 OCR 输入缩到短边 1080 再识别。
+- 混淆版本回归时务必实测一次 OCR（ML Kit 自带 consumer 规则，本轮 R8 构建通过，但未在真机上验证混淆包的 OCR）。
+- 《规则格式 v1 参考》要写进 `ocr` / `ocr:` 预设、`defaults.ocrFallback`、`closeIcon` 的模板兜底与快照 json 的 `ocr` 字段。

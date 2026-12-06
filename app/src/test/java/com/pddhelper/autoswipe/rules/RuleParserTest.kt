@@ -135,16 +135,15 @@ class RuleParserTest {
     }
 
     @Test
-    fun `unsupported features in this round are rejected explicitly, not ignored`() {
+    fun `features of later rounds are now accepted, unknown fields are still rejected`() {
         // 第 9 轮起 expect/waitCountdown/counter/budget/entry 已支持（见 RuleParserRound9Test）；第 10 轮起 swipeFeed.dwellS 已支持；
-        // 仍未支持的第 12 轮功能必须明确报错
-        val e = errors(
+        // 第 12 轮起 ocr: 选择器已支持（见 RuleParserRound12Test）。没有任何"暂不支持"的功能了，但未知字段仍明确报错
+        val r = EngineTestKit.parseOk(
             mutate("\"cls\": \"TextView\"", "\"preset\": \"ocr:领取\"")
                 .replace("{ \"swipeFeed\": { \"profile\": \"快速\" } }", "{ \"swipeFeed\": { \"dwellS\": [1, 3] } }"),
         )
-        e.assertHas("scenes[1].match.any[1].exists.preset", "第 12 轮")
-        assertTrue("dwellS 第 10 轮起已支持：$e", e.none { "dwellS" in it.path })
-        assertTrue("第 9/10 轮的功能不应再报暂不支持：$e", e.none { "第 9 轮" in it.message || "第 10 轮" in it.message })
+        assertTrue(r.allSelectors().any { it.preset == "ocr:领取" && it.textRegex != null })
+        errors(mutate("\"cls\": \"TextView\"", "\"ocrText\": \"领取\"")).assertHas("scenes[1].match.any[1].exists.ocrText", "未知字段")
     }
 
     @Test
@@ -168,8 +167,9 @@ class RuleParserTest {
             .assertHas("scenes[0].match.all[1].not.exists.preset", "未知预设")
         errors(mutate("{ \"exists\": { \"editable\": true } }", "{ \"exists\": { \"preset\": \"learned:pdd_video\", \"text\": \"x\" } }"))
             .assertHas("scenes[0].match.all[1].not.exists.preset", "不能与其他选择器字段组合")
-        errors(mutate("{ \"exists\": { \"editable\": true } }", "{ \"exists\": { \"preset\": \"ocr:领取\" } }"))
-            .assertHas("scenes[0].match.all[1].not.exists.preset", "第 12 轮")
+        // 第 12 轮起 ocr: 是已知预设；与不允许的字段组合时报错（细节见 RuleParserRound12Test）
+        errors(mutate("{ \"exists\": { \"editable\": true } }", "{ \"exists\": { \"preset\": \"ocr:领取\", \"editable\": true } }"))
+            .assertHas("scenes[0].match.all[1].not.exists.preset", "只能与")
     }
 
     @Test

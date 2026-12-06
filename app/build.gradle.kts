@@ -7,7 +7,7 @@ plugins {
 
 // 版本号规范：主.次.补丁；versionCode = 主*10000 + 次*100 + 补丁（1.0.0 → 10000），只增不减。
 val verMajor = 2
-val verMinor = 2
+val verMinor = 3
 val verPatch = 0
 
 // 正式签名：从环境变量（CI）或根目录 keystore.properties（本地，已 .gitignore）读取。
@@ -33,6 +33,10 @@ android {
         targetSdk = 35
         versionCode = verMajor * 10000 + verMinor * 100 + verPatch
         versionName = "$verMajor.$verMinor.$verPatch"
+
+        // 第 12 轮：OCR 原生库每个 ABI 约 7～12 MB。只打包真机用的 ARM 两种（x86/x86_64 只有模拟器用）；
+        // 其他 ABI 的设备上 OCR 初始化失败 → 视觉能力显示"不可用"，其余功能不受影响
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -98,6 +102,9 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.2.1")
     // 第 7 轮：规则文件解析。只用 JsonElement 树（手工遍历、带字段路径的校验），不用序列化编译器插件与反射，R8 无需额外规则
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    // 第 12 轮：离线中文 OCR（ML Kit 内置模型版本：模型随 APK 打包，不下载、不依赖 Google Play 服务）。
+    // 它的传递依赖（datatransport 遥测）会声明 INTERNET / ACCESS_NETWORK_STATE，已在清单里用 tools:node="remove" 去掉
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")

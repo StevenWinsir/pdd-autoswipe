@@ -10,6 +10,7 @@ import com.pddhelper.autoswipe.automation.perception.CapturedWindows
 import com.pddhelper.autoswipe.automation.perception.ScreenSnapshot
 import com.pddhelper.autoswipe.automation.perception.SnapshotProvider
 import com.pddhelper.autoswipe.automation.perception.UiWindow
+import com.pddhelper.autoswipe.vision.VisionSource
 
 /**
  * 感知层的无障碍实现（交接书 2.3）。
@@ -20,10 +21,12 @@ import com.pddhelper.autoswipe.automation.perception.UiWindow
  *   深度/节点数按规则的限量，超限截断并标记；取不到窗口列表时退回活动窗口。
  *
  * 文字只在内存中用于匹配，不落盘、不上传。节点用完即回收。
+ * 第 12 轮：[vision] = 截图来源（Android 11+），快照需要时才截图（见 `ScreenSnapshot.visionFrame`）。
  */
 class AccessibilitySnapshotProvider(
     private val service: AccessibilityService,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    private val vision: VisionSource = VisionSource.NONE,
 ) : SnapshotProvider {
 
     override fun capture(): ScreenSnapshot {
@@ -50,6 +53,7 @@ class AccessibilitySnapshotProvider(
             capturedAtMs = clock(),
             foregroundIsHome = fg != null && fg in HomePackages.get(service),
             loader = { limits -> loadWindows(fg, limits) },
+            vision = vision,
         )
     }
 

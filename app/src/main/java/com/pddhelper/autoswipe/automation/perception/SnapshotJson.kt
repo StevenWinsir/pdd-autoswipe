@@ -13,6 +13,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import com.pddhelper.autoswipe.vision.OcrLine
+import com.pddhelper.autoswipe.vision.VisionFrame
 
 /**
  * 快照的 JSON 格式（第 7 轮）：测试夹具 `src/test/resources/fixtures/<规则id>/<场景>_<序号>.json` 用它，
@@ -25,6 +27,10 @@ import kotlinx.serialization.json.put
  *                            "flags": "CSEH", "children": [ … ] } } ] }
  * ```
  * flags：C=可点击，S=可滚动，E=可编辑，H=不可见。节点路径在读取时重新计算。
+ *
+ * 第 12 轮：可选字段 `"ocr": [ { "text": "…", "bounds": [l,t,r,b], "elements": [ 同结构 ] } ]`——采样时做过 OCR
+ * （采样附带截图）才有；夹具里有这个字段时，快照的 OCR 结果就是它（`ocr:` 选择器、安全闸门的视觉检查可直接单测）。
+ * 没有这个字段 = 没有截图（视觉不可用）。格式号不变，旧版本读到会忽略它。
  */
 object SnapshotJson {
     const val FORMAT = 1
@@ -39,6 +45,7 @@ object SnapshotJson {
             snapshot.activity?.let { put("activity", it) }
             put("screen", buildJsonArray { add(JsonPrimitive(snapshot.screenWidth)); add(JsonPrimitive(snapshot.screenHeight)) })
             put("windows", JsonArray(cap.windows.map(::window)))
+            snapshot.loadedFrame?.takeIf { it.ocrLoaded }?.ocr()?.let { r -> put("ocr", JsonArray(r.lines.map(::ocrLine))) }
         }
         return json.encodeToString(JsonElement.serializer(), obj)
     }
@@ -50,12 +57,31 @@ object SnapshotJson {
         require(format == FORMAT) { "不支持的快照格式：$format" }
         val screen = o["screen"]?.jsonArray?.map { it.jsonPrimitive.int } ?: listOf(0, 0)
         val windows = o["windows"]?.jsonArray?.map { readWindow(it.jsonObject) } ?: emptyList()
+        val w = screen.getOrElse(0) { 0 }
+        val h = screen.getOrElse(1) { 0 }
+        val frame = o["ocr"]?.jsonArray?.let { arr -> VisionFrame.of(w, h, arr.map { readOcr(it.jsonObject) }) }
         return ScreenSnapshot.of(
             foregroundPackage = o.str("foregroundPackage"),
             windows = windows,
             activity = o.str("activity"),
-            screenWidth = screen.getOrElse(0) { 0 },
-            screenHeight = screen.getOrElse(1) { 0 },
+            screenWidth = w,
+            screenHeight = h,
+            frame = frame,
+        )
+    }
+
+    private fun ocrLine(l: OcrLine): JsonObject = buildJsonObject {
+        put("text", l.text)
+        put("bounds", bounds(l.left, l.top, l.right, l.bottom))
+        if (l.elements.isNotEmpty()) put("elements", JsonArray(l.elements.map(::ocrLine)))
+    }
+
+    private fun readOcr(o: JsonObject): OcrLine {
+        val b = o.bounds()
+        return OcrLine(
+            text = o.str("text") ?: "",
+            left = b[0], top = b[1], right = b[2], bottom = b[3],
+            elements = o["elements"]?.jsonArray?.map { readOcr(it.jsonObject) } ?: emptyList(),
         )
     }
 

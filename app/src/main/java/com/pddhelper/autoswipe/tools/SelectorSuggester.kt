@@ -108,6 +108,7 @@ object SelectorSuggester {
             null -> return false
             is TapTarget.Node -> t.entry
             is TapTarget.Point -> index.deepestAt(t.x, t.y) ?: return false
+            is TapTarget.Visual -> index.deepestAt(t.x, t.y) ?: return false
         }
         return (index.clickTarget(hit) ?: hit) === click
     }

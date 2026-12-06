@@ -31,6 +31,8 @@ import com.pddhelper.autoswipe.service.accessibility.AccessibilitySnapshotProvid
 import com.pddhelper.autoswipe.service.accessibility.SwipeAccessibilityService
 import com.pddhelper.autoswipe.state.RunEvent
 import com.pddhelper.autoswipe.state.RunState
+import com.pddhelper.autoswipe.vision.RunVision
+import com.pddhelper.autoswipe.vision.VisionSupport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +48,7 @@ import kotlinx.coroutines.withContext
  * 禁点词、窗口、频率等其余检查全部照常。不影响全局运行状态（用本地状态流）。
  */
 class ClickTestViewModel : ViewModel() {
-    enum class Target { NORMAL, ICON, PAY, LATER, CLOSE }
+    enum class Target { NORMAL, ICON, PAY, LATER, CLOSE, DRAWN_CLAIM, DRAWN_DOWNLOAD }
     enum class FakeDialog { LATER, CLOSE_ICON }
 
     data class Line(val text: String, val ok: Boolean?)
@@ -85,6 +87,16 @@ class ClickTestViewModel : ViewModel() {
         val svc = SwipeAccessibilityService.instance ?: run { line("无障碍服务未连接", false); return }
         val pkg = svc.packageName
         val clock = MonotonicClock { SystemClock.elapsedRealtime() }
+        // 第 12 轮：快照可以截图（Android 11+），视觉步骤用；其余步骤用不到视觉，不会截图
+        val vision = RunVision { android.util.Log.d("PddClickTest", it) }
+        val snapshots = SnapshotProvider { AccessibilitySnapshotProvider(svc, vision = vision.sourceFor(svc)).capture() }
+        try { steps(svc, pkg, clock, snapshots) } finally {
+            vision.stats.summary()?.let { line(it) }
+            vision.close()
+        }
+    }
+
+    private suspend fun steps(svc: SwipeAccessibilityService, pkg: String, clock: MonotonicClock, snapshots: SnapshotProvider) {
         val state = MutableStateFlow<RunState>(RunState.Running)
         val dispatch: (RunEvent) -> Boolean = { e -> if (e is RunEvent.AutoPause) state.value = RunState.AutoPaused(e.reason); true }
         var issue: String? = null
@@ -93,7 +105,6 @@ class ClickTestViewModel : ViewModel() {
         fun actuator(nodeClick: Boolean) = AccessibilityActuator(planner, TapPlanner(random), onIssue = { issue = it }, nodeClick = nodeClick)
         val safety = ClickSafety(clock, selfTestPackage = pkg)
         val log = SchedulerLog { android.util.Log.d("PddClickTest", it) }
-        val snapshots = SnapshotProvider { AccessibilitySnapshotProvider(svc).capture() }
         val rule = Rule(
             schema = Rule.SCHEMA, id = "selftest.click", name = "点击测试", version = "1", packages = listOf(pkg),
             tasks = listOf(RuleTask("t", "t", listOf("s"))), scenes = listOf(Scene("s", actions = emptyList())),
@@ -129,18 +140,19 @@ class ClickTestViewModel : ViewModel() {
             dismissDialog()
         }
 
-        line("1/6 节点点击")
+        val total = if (VisionSupport.sdkSupported) 8 else 6
+        line("1/$total 节点点击")
         tapStep("普通按钮（节点点击）", Selector(text = NORMAL_TEXT), nodeClick = true, expect = Target.NORMAL)
-        line("2/6 手势点按兜底")
+        line("2/$total 手势点按兜底")
         tapStep("普通按钮（手势点按）", Selector(text = NORMAL_TEXT), nodeClick = false, expect = Target.NORMAL)
-        line("3/6 按描述点图标")
+        line("3/$total 按描述点图标")
         tapStep("图标按钮（desc）", Selector(desc = ICON_DESC), nodeClick = true, expect = Target.ICON)
-        line("4/6 全局弹窗库")
+        line("4/$total 全局弹窗库")
         popupStep("假弹窗 A → “以后再说”", FakeDialog.LATER, Target.LATER)
-        line("5/6 “×”启发式")
+        line("5/$total “×”启发式")
         popupStep("假弹窗 B → “×”", FakeDialog.CLOSE_ICON, Target.CLOSE)
 
-        line("6/6 禁点词")
+        line("6/$total 禁点词")
         state.value = RunState.Running
         issue = null
         delay(STEP_GAP_MS)
@@ -155,11 +167,55 @@ class ClickTestViewModel : ViewModel() {
             val ok = r == TapOutcome.BLOCKED && count(Target.PAY) == before && state.value is RunState.AutoPaused
             line("“立即支付”：$r，状态 ${(state.value as? RunState.AutoPaused)?.reason?.label ?: state.value}，显示“${issue ?: "-"}”", ok)
         }
+        // 第 12 轮：视觉兜底（Android 11+）——自绘区里的文字节点树里看不到，只能截图 OCR
+        if (VisionSupport.sdkSupported) {
+            // 日志文字里不要出现目标原文：OCR 也会读到本页的日志
+            line("7/$total 视觉：OCR 点自绘按钮 A（节点里没有文字）")
+            visionStep("自绘按钮 A", DRAWN_CLAIM, Target.DRAWN_CLAIM, expectBlocked = false, state, snapshots, rule, safety, log, ::actuator) { issue = it }
+            line("8/$total 视觉：自绘按钮 B（禁点词）必须被安全闸门拦截")
+            visionStep("自绘按钮 B", DRAWN_DOWNLOAD, Target.DRAWN_DOWNLOAD, expectBlocked = true, state, snapshots, rule, safety, log, ::actuator) { issue = it }
+        } else {
+            line("视觉兜底：本机 Android 版本低于 11，跳过第 7、8 项")
+        }
         val failed = _ui.value.lines.count { it.ok == false }
         line(if (failed == 0) "全部通过" else "有 $failed 项未通过", failed == 0)
     }
 
+    private suspend fun visionStep(
+        name: String,
+        text: String,
+        expect: Target,
+        expectBlocked: Boolean,
+        state: MutableStateFlow<RunState>,
+        snapshots: SnapshotProvider,
+        rule: Rule,
+        safety: ClickSafety,
+        log: SchedulerLog,
+        actuator: (Boolean) -> AccessibilityActuator,
+        onIssue: (String) -> Unit,
+    ) {
+        state.value = RunState.Running
+        var shown: String? = null
+        delay(STEP_GAP_MS)
+        val snap = snapshots.capture()
+        val t0 = SystemClock.elapsedRealtime()
+        val target = SelectorEvaluator.target(Selector(preset = Selector.PRESET_OCR_PREFIX + text), snap, rule.defaults.capture)
+        val ms = SystemClock.elapsedRealtime() - t0
+        if (target == null) return line("$name：OCR 没找到（截图+识别 ${ms}ms；${VisionSupport.problem() ?: "识别结果里没有这几个字"}）", false)
+        val before = count(expect)
+        val r = Clicker(actuator(false), safety, state, { e -> if (e is RunEvent.AutoPause) state.value = RunState.AutoPaused(e.reason); true }, log) {
+            shown = it; onIssue(it)
+        }.tap(target, snap, rule, name)
+        delay(SETTLE_MS)
+        val ok = if (expectBlocked) r == TapOutcome.BLOCKED && count(expect) == before && state.value is RunState.AutoPaused
+        else r == TapOutcome.DONE && count(expect) == before + 1
+        line("$name：$r（截图+识别 ${ms}ms），计数 ${before}→${count(expect)}" + (shown?.let { "，显示“$it”" } ?: ""), ok)
+    }
+
     companion object {
+        /** 第 12 轮：自绘区的文字（Canvas 直接画，无障碍节点里没有）。 */
+        const val DRAWN_CLAIM = "领取奖励"
+        const val DRAWN_DOWNLOAD = "立即下载"
         const val NORMAL_TEXT = "普通按钮"
         const val ICON_DESC = "图标按钮"
         const val PAY_TEXT = "立即支付"

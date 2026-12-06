@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "foregroundPackage": "com.example.video.lite",
+  "screen": [1080, 2400],
+  "windows": [
+    {
+      "id": 1, "type": 1, "layer": 0, "pkg": "com.example.video.lite", "active": false, "bounds": [0, 0, 1080, 2400],
+      "root": { "cls": "android.widget.FrameLayout", "bounds": [0, 0, 1080, 2400] }
+    },
+    {
+      "id": 2, "type": 1, "layer": 1, "pkg": "com.example.video.lite", "active": true, "bounds": [90, 800, 990, 1600],
+      "root": { "cls": "android.app.Dialog$DecorView", "bounds": [90, 800, 990, 1600],
+        "children": [ { "cls": "android.webkit.WebView", "bounds": [90, 800, 990, 1600] } ] }
+    }
+  ],
+  "ocr": [
+    { "text": "发现新版本", "bounds": [300, 840, 780, 920] },
+    { "text": "以后再说 立即下载", "bounds": [180, 1470, 900, 1530],
+      "elements": [ { "text": "以后再说", "bounds": [180, 1470, 460, 1530] }, { "text": "立即下载", "bounds": [620, 1470, 900, 1530] } ] }
+  ]
+}

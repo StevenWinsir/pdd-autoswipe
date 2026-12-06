@@ -4,12 +4,19 @@ import com.pddhelper.autoswipe.automation.perception.CaptureLimits
 import com.pddhelper.autoswipe.automation.perception.NodeIndex
 import com.pddhelper.autoswipe.automation.perception.ScreenSnapshot
 import com.pddhelper.autoswipe.automation.perception.UiNode
+import com.pddhelper.autoswipe.automation.perception.UiWindow
+import com.pddhelper.autoswipe.automation.safety.ClickSafety
+import com.pddhelper.autoswipe.automation.popup.Bounds
 import com.pddhelper.autoswipe.automation.popup.PopupDetector
+import com.pddhelper.autoswipe.automation.popup.PopupForm
 import com.pddhelper.autoswipe.guard.PageClassifier
 import com.pddhelper.autoswipe.guard.PageKind
 import com.pddhelper.autoswipe.guard.PageRules
 import com.pddhelper.autoswipe.rules.RuleContext
 import com.pddhelper.autoswipe.rules.Selector
+import com.pddhelper.autoswipe.vision.CloseIconTemplate
+import com.pddhelper.autoswipe.vision.OcrLine
+import com.pddhelper.autoswipe.vision.OcrSelector
 import kotlin.math.hypot
 
 /**
@@ -24,10 +31,21 @@ fun interface PresetResolver {
     }
 }
 
-/** 点击目标：一个节点，或（坐标兜底时）一个屏幕点（像素）。 */
+/** 点击目标：一个节点，或（坐标兜底时）一个屏幕点（像素），或（第 12 轮）截图里认出的一块区域。 */
 sealed interface TapTarget {
     data class Node(val entry: NodeIndex.Entry) : TapTarget
     data class Point(val x: Double, val y: Double) : TapTarget
+
+    /**
+     * 视觉目标（第 12 轮）：截图上的一块区域（屏幕像素）。[line] 非空 = OCR 命中的那一行（安全闸门要核对整行文字）；
+     * 为空 = "×"图标模板比对命中。点击时在 [box] 的中心区域取点，走手势点按（没有节点可点）。
+     */
+    data class Visual(val box: Bounds, val source: Source, val line: OcrLine? = null, val matched: String? = null) : TapTarget {
+        enum class Source { OCR, TEMPLATE }
+
+        val x: Double get() = box.centerX
+        val y: Double get() = box.centerY
+    }
 }
 
 /**
@@ -36,14 +54,47 @@ sealed interface TapTarget {
  * 求值顺序：`any`（依次尝试备选）→ 候选集（`preset: closeIcon` 时为"×"候选，否则全部节点）→
  * 节点自身字段（id/文字/描述/类名/标记）→ 几何（`region` 中心点、`sizeMaxPct`）→ 结构（`inside` 祖先、`hasChild` 后代）→
  * 排序（`nearest`：离参照控件由近到远）→ `index` 取第几个。`point` 不看控件，只在 [target] 里用作坐标兜底。
+ *
+ * 第 12 轮（视觉兜底，Android 11+）：
+ * - `preset: "ocr:…"` / `"ocr"` 在截图 OCR 结果上求值（[OcrSelector]），不看节点；视觉不可用 = 不命中；
+ * - [ocrFallback]（规则 `defaults.ocrFallback`）打开且节点树几乎没有文字时，只含文字字段的选择器改用 OCR 求值；
+ * - [target] 里的 `preset: closeIcon`：节点里没有候选时，在截图上做"×"模板比对（只在要点击时，不在条件判断里，免得每轮截图）。
  */
 object SelectorEvaluator {
 
-    /** 页面上是否存在命中 [s] 的节点。 */
-    fun exists(s: Selector, snapshot: ScreenSnapshot, limits: CaptureLimits, presets: PresetResolver): Boolean {
+    /** 页面上是否存在命中 [s] 的节点（或 OCR 文字）。 */
+    fun exists(
+        s: Selector,
+        snapshot: ScreenSnapshot,
+        limits: CaptureLimits,
+        presets: PresetResolver,
+        ocrFallback: Boolean = false,
+    ): Boolean {
         s.preset?.let { if (it.startsWith("learned:")) return presets.matches(it, snapshot, limits) }
-        if (s.any != null) return s.any.any { exists(it, snapshot, limits, presets) }
+        if (s.any != null) return s.any.any { exists(it, snapshot, limits, presets, ocrFallback) }
+        if (useOcr(s, snapshot, limits, ocrFallback)) return ocrHits(s, snapshot, limits).isNotEmpty()
         return resolve(s, snapshot, limits).isNotEmpty()
+    }
+
+    /** 这个选择器要不要在 OCR 结果上求值。 */
+    private fun useOcr(s: Selector, snapshot: ScreenSnapshot, limits: CaptureLimits, ocrFallback: Boolean): Boolean =
+        OcrSelector.isOcr(s) || (ocrFallback && OcrSelector.textOnly(s) && snapshot.textSparse(limits))
+
+    /** OCR 命中（需要时截图并识别）；视觉不可用为空。 */
+    fun ocrHits(s: Selector, snapshot: ScreenSnapshot, limits: CaptureLimits): List<OcrSelector.Hit> {
+        val lines = snapshot.ocrLines() ?: return emptyList()
+        return OcrSelector.resolve(s, visibleLines(lines, snapshot, limits), snapshot.screenWidth, snapshot.screenHeight)
+    }
+
+    /**
+     * 去掉落在本应用自己的窗口（悬浮球、运行状态条、规则工具条）和无障碍覆盖层里的 OCR 行：
+     * 截图会拍到它们，而悬浮窗上显示的"看广告 · 广告播放中"之类文字不能被 `ocr:看广告` 当成目标。
+     */
+    fun visibleLines(lines: List<OcrLine>, snapshot: ScreenSnapshot, limits: CaptureLimits): List<OcrLine> {
+        val own = snapshot.windows(limits).windows
+            .filter { ClickSafety.isOwnOverlay(it, snapshot.foregroundPackage) }
+            .map { Bounds.of(it) }
+        return if (own.isEmpty()) lines else lines.filter { l -> own.none { it.contains(l.centerX, l.centerY) } }
     }
 
     /** 所有命中 [s] 的节点（按 2.4 的顺序排好，`index` 已生效）。 */
@@ -66,7 +117,7 @@ object SelectorEvaluator {
             }
             return emptyList()
         }
-        if (s.point != null || s.preset?.startsWith("learned:") == true) return emptyList()
+        if (s.point != null || s.preset?.startsWith("learned:") == true || OcrSelector.isOcr(s)) return emptyList()
         val index = snapshot.index(limits)
         val ctx = Ctx(index, snapshot.screenWidth, snapshot.screenHeight)
         val base = if (s.preset == Selector.PRESET_CLOSE_ICON) {
@@ -88,14 +139,47 @@ object SelectorEvaluator {
         return hits
     }
 
-    /** tap 的目标：先找控件；`any` 的备选依次尝试；`point` 换算成屏幕像素。找不到为 null。 */
-    fun target(s: Selector, snapshot: ScreenSnapshot, limits: CaptureLimits): TapTarget? {
-        if (s.any != null) return s.any.firstNotNullOfOrNull { target(it, snapshot, limits) }
+    /**
+     * tap 的目标：先找控件；`any` 的备选依次尝试；`point` 换算成屏幕像素；`ocr:` 取 OCR 命中的文字框；
+     * `closeIcon` 在节点里找不到时用截图模板比对兜底。找不到为 null。
+     */
+    fun target(s: Selector, snapshot: ScreenSnapshot, limits: CaptureLimits, ocrFallback: Boolean = false): TapTarget? {
+        if (s.any != null) return s.any.firstNotNullOfOrNull { target(it, snapshot, limits, ocrFallback) }
         s.point?.let { p ->
             if (snapshot.screenWidth <= 0 || snapshot.screenHeight <= 0) return null
             return TapTarget.Point(p.x / 100.0 * snapshot.screenWidth, p.y / 100.0 * snapshot.screenHeight)
         }
-        return resolve(s, snapshot, limits).firstOrNull()?.let { TapTarget.Node(it) }
+        if (useOcr(s, snapshot, limits, ocrFallback)) {
+            return ocrHits(s, snapshot, limits).firstOrNull()?.let { TapTarget.Visual(it.box, TapTarget.Visual.Source.OCR, it.line, it.matched) }
+        }
+        resolve(s, snapshot, limits).firstOrNull()?.let { return TapTarget.Node(it) }
+        if (s.preset == Selector.PRESET_CLOSE_ICON) {
+            val index = snapshot.index(limits)
+            return visualCloseIcon(s, snapshot, PopupDetector.detect(snapshot, index))
+        }
+        return null
+    }
+
+    /**
+     * "×"截图模板兜底（第 12 轮）：在候选区域（有弹窗时卡片右上角/正下方，否则屏幕右上角）里比对；
+     * 选择器另带的 `region` 再筛一次。视觉不可用或没有可信命中为 null。
+     */
+    fun visualCloseIcon(s: Selector, snapshot: ScreenSnapshot, form: PopupForm?): TapTarget.Visual? {
+        val w = snapshot.screenWidth
+        val h = snapshot.screenHeight
+        val regions = CloseIconTemplate.regions(form?.bounds, w, h)
+        if (regions.isEmpty()) return null
+        val frame = snapshot.visionFrame("closeIcon") ?: return null
+        val gray = frame.gray ?: return null
+        val hit = CloseIconTemplate.find(gray, regions, w)
+        frame.reportTemplate(hit != null)
+        hit ?: return null
+        s.region?.let { r ->
+            val x = hit.x / w * 100
+            val y = hit.y / h * 100
+            if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null
+        }
+        return TapTarget.Visual(hit.box, TapTarget.Visual.Source.TEMPLATE)
     }
 
     private class Ctx(val index: NodeIndex, val w: Int, val h: Int)

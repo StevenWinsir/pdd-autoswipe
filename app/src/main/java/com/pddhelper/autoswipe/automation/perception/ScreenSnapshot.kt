@@ -1,6 +1,9 @@
 package com.pddhelper.autoswipe.automation.perception
 
 import com.pddhelper.autoswipe.guard.NodeLite
+import com.pddhelper.autoswipe.vision.OcrLine
+import com.pddhelper.autoswipe.vision.VisionFrame
+import com.pddhelper.autoswipe.vision.VisionSource
 
 /**
  * 节点模型（2.3，第 7 轮）：在 v1 [NodeLite] 的基础上增加 viewId、可见标记、在树中的路径，文字上限放宽到 120。
@@ -74,6 +77,7 @@ data class UiWindow(
     companion object {
         const val TYPE_APPLICATION = 1
         const val TYPE_SYSTEM = 3
+        const val TYPE_ACCESSIBILITY_OVERLAY = 4
     }
 }
 
@@ -114,6 +118,8 @@ class ScreenSnapshot(
     val capturedAtMs: Long = 0,
     /** 前台是设备默认桌面。 */
     val foregroundIsHome: Boolean = false,
+    /** 第 12 轮：截图来源（Android 11+）；同一快照内至多截一次图，且只在真正需要时（`ocr:` 选择器、"×"模板兜底）。 */
+    private val vision: VisionSource = VisionSource.NONE,
     private val loader: (CaptureLimits) -> CapturedWindows = { CapturedWindows.EMPTY },
 ) {
     @Volatile
@@ -152,12 +158,44 @@ class ScreenSnapshot(
     fun index(limits: CaptureLimits = CaptureLimits.DEFAULT): NodeIndex =
         indexed ?: NodeIndex(windows(limits).windows).also { indexed = it }
 
+    @Volatile
+    private var frameTried = false
+
+    @Volatile
+    private var frame: VisionFrame? = null
+
+    /** 本快照的截图：首次调用时截取，之后返回缓存（取不到也只试一次）。[reason] 只用于调试日志。 */
+    @Synchronized
+    fun visionFrame(reason: String): VisionFrame? {
+        if (!frameTried) {
+            frameTried = true
+            frame = vision.capture(reason)
+        }
+        return frame
+    }
+
+    /** 已截取的帧（不触发截图）；没截过或没截到为 null。 */
+    val loadedFrame: VisionFrame? get() = frame
+
+    /** 本快照的 OCR 结果（需要时截图并识别）；视觉不可用为 null。 */
+    fun ocrLines(reason: String = "ocr"): List<OcrLine>? = visionFrame(reason)?.ocr()?.lines
+
+    /**
+     * 节点树"几乎没有文字"（第 12 轮 `ocrFallback` 的触发条件）：前台 App 窗口里可见的带文字/描述的节点少于 [SPARSE_TEXT_NODES] 个。
+     * WebView 活动页、自绘广告常常整页只有一个空节点。
+     */
+    fun textSparse(limits: CaptureLimits = CaptureLimits.DEFAULT): Boolean =
+        allNodes(limits).filter { it.visible && (!it.text.isNullOrBlank() || !it.desc.isNullOrBlank()) }.take(SPARSE_TEXT_NODES).count() < SPARSE_TEXT_NODES
+
     /** 所有已采集窗口的全部节点。 */
     fun allNodes(limits: CaptureLimits = CaptureLimits.DEFAULT): Sequence<UiNode> =
         windows(limits).windows.asSequence().mapNotNull { it.root }.flatMap { it.walk() }
 
     companion object {
-        /** 测试/夹具用：节点树已知的快照。 */
+        /** 少于这么多个带文字的节点 = 节点树"几乎没有文字"。 */
+        const val SPARSE_TEXT_NODES = 3
+
+        /** 测试/夹具用：节点树已知的快照；[frame] 非空 = 截图（与 OCR 结果）也已知。 */
         fun of(
             foregroundPackage: String?,
             windows: List<UiWindow>,
@@ -165,10 +203,12 @@ class ScreenSnapshot(
             screenWidth: Int = 0,
             screenHeight: Int = 0,
             foregroundIsHome: Boolean = false,
+            frame: VisionFrame? = null,
         ): ScreenSnapshot {
             val count = windows.sumOf { w -> w.root?.walk()?.count() ?: 0 }
             val cap = CapturedWindows(windows, count, truncated = false, captureMs = 0)
-            return ScreenSnapshot(foregroundPackage, activity, screenWidth, screenHeight, 0, foregroundIsHome) { cap }
+            val source = frame?.let { f -> VisionSource { f } } ?: VisionSource.NONE
+            return ScreenSnapshot(foregroundPackage, activity, screenWidth, screenHeight, 0, foregroundIsHome, source) { cap }
         }
     }
 }
@@ -183,6 +223,18 @@ fun interface SnapshotProvider {
  * 与节点顺序无关；稳定的 64 位 FNV-1a，跨进程/版本一致。
  */
 object SnapshotFingerprint {
+    /**
+     * 第 12 轮：快照已经做过 OCR 时，把识别到的文字也算进指纹（WebView/自绘页面节点树不变，只有画面在变），
+     * 不会为了算指纹去截图。
+     */
+    fun of(snapshot: ScreenSnapshot, limits: CaptureLimits): Long {
+        val base = of(snapshot.windows(limits).windows)
+        val f = snapshot.loadedFrame?.takeIf { it.ocrLoaded } ?: return base
+        val lines = f.ocr()?.lines?.map { it.text }?.sorted() ?: return base
+        if (lines.isEmpty()) return base
+        return base xor fnv1a("ocr\u0003" + lines.joinToString("\u0001"))
+    }
+
     fun of(windows: List<UiWindow>): Long {
         val texts = sortedSetOf<String>()
         val clicks = sortedSetOf<String>()

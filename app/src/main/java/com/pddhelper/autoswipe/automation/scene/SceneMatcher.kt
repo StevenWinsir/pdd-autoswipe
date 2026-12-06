@@ -20,6 +20,8 @@ data class MatchEnv(
     val elapsedS: (sceneId: String?) -> Double = { 0.0 },
     /** 规则的 `defaults.allowLandscape`：场景没写 allowLandscape 时沿用。 */
     val allowLandscape: Boolean = false,
+    /** 规则的 `defaults.ocrFallback`（第 12 轮）：节点树几乎没有文字时，文字类选择器改用 OCR。 */
+    val ocrFallback: Boolean = false,
 )
 
 /** 场景识别结果。[scene] 为 null = 未知场景；[ambiguous] 非空 = 同优先级有多个命中（取了第一个）。 */
@@ -54,7 +56,7 @@ object SceneMatcher {
         is Condition.All -> c.items.all { eval(it, snapshot, env, sceneId) }
         is Condition.AnyOf -> c.items.any { eval(it, snapshot, env, sceneId) }
         is Condition.Not -> !eval(c.item, snapshot, env, sceneId)
-        is Condition.Exists -> SelectorEvaluator.exists(c.selector, snapshot, env.limits, env.presets)
+        is Condition.Exists -> SelectorEvaluator.exists(c.selector, snapshot, env.limits, env.presets, env.ocrFallback)
         is Condition.Activity -> snapshot.activity?.let { globMatches(c.pattern, it) } ?: false
         is Condition.Setting -> env.setting(c.name)
         is Condition.Counter -> env.counter(c.name).let { v -> (c.lt == null || v < c.lt) && (c.gte == null || v >= c.gte) }

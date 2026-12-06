@@ -51,6 +51,7 @@ import com.pddhelper.autoswipe.rules.RuleIssue
 import com.pddhelper.autoswipe.rules.RuleRepository
 import com.pddhelper.autoswipe.rules.RuleSet
 import com.pddhelper.autoswipe.rules.UserRuleStore
+import com.pddhelper.autoswipe.rules.usesVision
 import com.pddhelper.autoswipe.service.foreground.SchedulerController
 import com.pddhelper.autoswipe.tools.RuleLibrary
 import kotlinx.coroutines.Dispatchers
@@ -188,6 +189,13 @@ private fun RuleManagerScreen(onBack: () -> Unit) {
                         else -> "内置"
                     }
                     Text("来源：$src · ${if (rule.canClick) "会点击" else "只上滑"} · 任务：${rule.tasks.joinToString(" → ") { it.name }}", style = MaterialTheme.typography.bodySmall)
+                    // 第 12 轮：用到视觉兜底的规则在 Android 8～10 上给出降级提示
+                    if (rule.usesVision) Text(
+                        if (com.pddhelper.autoswipe.vision.VisionSupport.sdkSupported) "用到视觉兜底（截图 + OCR）"
+                        else "⚠ 用到视觉兜底（截图 + OCR），本机 Android 版本低于 11：ocr: 部分不会命中",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (com.pddhelper.autoswipe.vision.VisionSupport.sdkSupported) Color.Unspecified else Color(0xFFB8860B),
+                    )
                     // 第 11 轮：规则健康度（近 7 天）与目标 App 版本变化
                     val health = remember(rule.id, set) { com.pddhelper.autoswipe.service.foreground.SchedulerController.health(rule) }
                     Text(
