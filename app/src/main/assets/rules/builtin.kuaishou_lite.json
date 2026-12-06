@@ -1,0 +1,118 @@
+{
+  "_comment": "C 类（任务中心型）草稿：快手极速版“去赚钱”页。任务 1 签到（每天 1 次）；任务 2 浏览类任务（“去浏览/去逛逛”→ 上滑浏览到完成 → 返回），每天最多 3 个。选择器全部按文字写，未经真机采样：真机首次运行前请用调试日志观察场景识别，按实际文字修改。会点击的规则默认停用，需在主界面“任务规则”里打开。",
+  "schema": 1,
+  "id": "builtin.kuaishou_lite",
+  "name": "快手极速版",
+  "version": "2.0.0",
+  "packages": ["com.kuaishou.nebula"],
+  "appVersionHint": "未采样（草稿）",
+  "defaults": { "tickMs": [600, 1000] },
+  "tasks": [
+    {
+      "id": "sign_in",
+      "name": "签到",
+      "entry": [
+        { "launch": true },
+        { "wait": [2, 4] },
+        { "tap": { "textAny": ["去赚钱", "赚钱"] }, "optional": true },
+        { "wait": [1.5, 3] }
+      ],
+      "budget": { "counter": "sign_in", "dailyMax": 1, "minutes": 3 },
+      "scenes": ["sign_done", "sign_ready", "signed_already"]
+    },
+    {
+      "id": "browse",
+      "name": "浏览任务",
+      "entry": [
+        { "tap": { "textAny": ["去赚钱", "赚钱"] }, "optional": true },
+        { "wait": [1, 2] }
+      ],
+      "budget": { "counter": "browse_task", "dailyMax": 3, "minutes": [12, 18] },
+      "scenes": ["browse_done", "browse_page", "task_list"]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "sign_ready",
+      "priority": 20,
+      "match": { "exists": { "textAny": ["立即签到", "签到领金币"] } },
+      "actions": [
+        { "tap": { "textAny": ["立即签到", "签到领金币"] }, "expect": ["sign_done", "signed_already"], "timeoutS": 8 }
+      ]
+    },
+    {
+      "id": "sign_done",
+      "_comment": "签到成功弹窗：计数并关闭，签到任务结束。",
+      "priority": 40,
+      "match": { "exists": { "textRegex": "^签到成功|^恭喜.*签到" } },
+      "actions": [
+        { "count": "sign_in" },
+        { "wait": [0.8, 1.6] },
+        { "tap": { "any": [ { "textAny": ["好的", "我知道了", "开心收下", "收下"] }, { "preset": "closeIcon" } ] }, "optional": true },
+        { "finishTask": true }
+      ]
+    },
+    {
+      "id": "signed_already",
+      "_comment": "今天已经签过（或按钮变成“明日签到”）：直接结束签到任务。",
+      "priority": 10,
+      "match": { "exists": { "textRegex": "^(今日已签到|已签到|明日签到|明天签到)" } },
+      "actions": [ { "finishTask": true } ]
+    },
+    {
+      "id": "task_list",
+      "_comment": "任务列表：有“浏览”类任务的按钮就点，没有了就结束任务（不盲点其他任务）。",
+      "priority": 10,
+      "match": { "exists": { "textAny": ["日常任务", "每日任务"] } },
+      "actions": [
+        { "ifExists": {
+          "cond": { "exists": { "textAny": ["去浏览", "去逛逛"], "nearest": { "textRegex": "浏览.*\\d+\\s*[秒sS]" } } },
+          "then": [
+            { "tap": { "textAny": ["去浏览", "去逛逛"], "nearest": { "textRegex": "浏览.*\\d+\\s*[秒sS]" } },
+              "expect": ["browse_page", "browse_done"], "timeoutS": 10 }
+          ],
+          "else": [
+            { "swipe": { "dir": "up", "distancePct": 35 } },
+            { "wait": [1, 2] },
+            { "ifExists": {
+              "cond": { "exists": { "textAny": ["去浏览", "去逛逛"] } },
+              "then": [ { "wait": [0.5, 1] } ],
+              "else": [ { "finishTask": true } ]
+            } }
+          ]
+        } }
+      ]
+    },
+    {
+      "id": "browse_page",
+      "_comment": "浏览页：上滑浏览直到出现完成提示（每次滑动后停 3～6 秒），最多 20 次。",
+      "priority": 20,
+      "match": { "any": [
+        { "exists": { "textRegex": "(浏览|滑动)\\d+\\s*[秒sS](可得|后可领|可领)" } },
+        { "exists": { "textRegex": "^再浏览\\d+" } }
+      ]},
+      "actions": [
+        { "repeat": {
+          "until": { "exists": { "textAny": ["任务完成", "已完成", "奖励已到账", "已获得奖励"] } },
+          "do": [ { "swipe": { "dir": "up", "distancePct": 40 } }, { "wait": [3, 6] } ]
+        } }
+      ]
+    },
+    {
+      "id": "browse_done",
+      "priority": 40,
+      "match": { "exists": { "textAny": ["任务完成", "奖励已到账", "已获得奖励"] } },
+      "actions": [
+        { "count": "browse_task" },
+        { "wait": [1, 2] },
+        { "back": true },
+        { "waitUntil": { "cond": { "exists": { "textAny": ["日常任务", "每日任务"] } }, "timeoutS": 8, "onTimeout": "recover" } }
+      ]
+    }
+  ],
+  "popups": [
+    { "id": "upgrade", "match": { "exists": { "textAny": ["发现新版本", "版本更新"] } }, "tap": { "textAny": ["以后再说", "暂不更新", "稍后更新"] } },
+    { "id": "teen_mode", "match": { "exists": { "textContains": "青少年模式" } }, "tap": { "textAny": ["我知道了", "知道了"] } }
+  ],
+  "recovery": { "unknownSceneMaxS": 24, "sameSceneMaxRepeat": 6 }
+}

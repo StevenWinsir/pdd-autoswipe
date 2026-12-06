@@ -4,6 +4,7 @@ import com.pddhelper.autoswipe.automation.safety.ApprovedTap
 import com.pddhelper.autoswipe.engine.gesture.GestureResult
 import com.pddhelper.autoswipe.engine.scheduler.SwipeActuator
 import com.pddhelper.autoswipe.engine.scheduler.SwipeKind
+import com.pddhelper.autoswipe.rules.SwipeDir
 
 /**
  * 通用执行器（第 7 轮由 `SwipeActuator` 泛化而来）。所有手势仍走 `GestureDispatcher` 这一个互斥出口。
@@ -25,6 +26,9 @@ interface Actuator : SwipeActuator {
 
     /** 以新任务方式拉起 [packages] 里第一个已安装的 App。 */
     suspend fun launch(packages: List<String>): Boolean = false
+
+    /** 单次方向滑动（第 9 轮 `swipe` 动作，翻任务列表等）：沿 [dir] 滑过可用区域 [distancePct]% 的距离。 */
+    suspend fun swipeDir(dir: SwipeDir, distancePct: Double): Boolean = false
 
     companion object {
         /** 只会滑动的执行器（测试与 v1 兼容）：其余一律"没能执行"。 */

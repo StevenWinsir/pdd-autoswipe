@@ -1,0 +1,56 @@
+{
+ "_comment": "合成夹具（按交接书样例手写，未经真机采样）；真机采样后替换。 视频流：不属于看广告任务的任何场景。",
+ "format": 1,
+ "foregroundPackage": "com.ss.android.ugc.aweme.lite",
+ "screen": [
+  1080,
+  2400
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "type": 1,
+   "layer": 0,
+   "pkg": "com.ss.android.ugc.aweme.lite",
+   "active": true,
+   "bounds": [
+    0,
+    0,
+    1080,
+    2400
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     0,
+     1080,
+     2400
+    ],
+    "children": [
+     {
+      "cls": "androidx.viewpager2.widget.ViewPager2",
+      "bounds": [
+       0,
+       0,
+       1080,
+       2300
+      ],
+      "flags": "S"
+     },
+     {
+      "cls": "android.widget.TextView",
+      "desc": "点赞",
+      "bounds": [
+       960,
+       1200,
+       1060,
+       1300
+      ],
+      "flags": "C"
+     }
+    ]
+   }
+  }
+ ]
+}

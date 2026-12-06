@@ -27,10 +27,13 @@ enum class AutoPauseReason(val label: String) {
 
     /** 第 8 轮：10 秒内点击超过 8 次（规则可能写错导致连点）。不自动恢复。 */
     CLICK_RATE("点击过于频繁"),
+
+    /** 第 9 轮：恢复阶梯 L4（同一任务 10 分钟内 3 次重启仍不行）且没有下一个任务可跑。不自动恢复。 */
+    RULE_STALE("规则可能失效"),
     ;
 
     /** 只能由用户处理的暂停：守卫不会自动恢复，也不会用别的原因覆盖它。 */
-    val sticky: Boolean get() = this == GESTURE_UNAVAILABLE || this == SAFETY_BLOCKED || this == CLICK_RATE
+    val sticky: Boolean get() = this == GESTURE_UNAVAILABLE || this == SAFETY_BLOCKED || this == CLICK_RATE || this == RULE_STALE
 
     /** 暂停时要把具体原因（失败原因/被拦截的文字）一起显示给用户。 */
     val showsDetail: Boolean get() = sticky

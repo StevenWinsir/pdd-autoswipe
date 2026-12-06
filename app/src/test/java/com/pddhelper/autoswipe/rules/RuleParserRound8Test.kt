@@ -104,8 +104,8 @@ class RuleParserRound8Test {
         assertTrue(texts.containsAll(listOf("以后再说", "我知道了", "关闭", "跳过", "不感兴趣", "取消")))
         // 全局库里的按钮文字本身不能含禁点词（否则永远会被闸门拦下）
         texts.forEach { assertEquals(it, null, com.pddhelper.autoswipe.automation.safety.ClickSafety.findForbidden(it)) }
-        // 内置上滑规则关闭了全局弹窗库，保持 v1 行为
-        assertTrue(set.rules.none { it.defaults.globalPopups })
+        // 内置上滑规则关闭了全局弹窗库，保持 v1 行为（第 9 轮的任务规则会点击，使用全局弹窗库）
+        assertTrue(set.rules.filter { !it.canClick }.none { it.defaults.globalPopups })
     }
 
     @Test fun `global popup file errors are reported, not ignored`() {

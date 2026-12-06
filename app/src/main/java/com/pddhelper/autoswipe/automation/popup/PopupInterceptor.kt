@@ -15,6 +15,7 @@ import com.pddhelper.autoswipe.rules.PopupRule
 import com.pddhelper.autoswipe.rules.Rule
 import com.pddhelper.autoswipe.rules.RuleAction
 import com.pddhelper.autoswipe.rules.Scene
+import com.pddhelper.autoswipe.rules.flatten
 import com.pddhelper.autoswipe.state.AutoPauseReason
 import com.pddhelper.autoswipe.state.RunEvent
 import com.pddhelper.autoswipe.state.RunState
@@ -89,7 +90,7 @@ class PopupHandler(
     }
 
     override suspend fun genericPopups(snapshot: ScreenSnapshot, rule: Rule, scene: Scene?, env: MatchEnv): PopupOutcome {
-        if (!rule.defaults.globalPopups || rule.isWildcard) return PopupOutcome.NONE
+        if (!rule.defaults.globalPopups || rule.isWildcard || scene?.interceptPopups == false) return PopupOutcome.NONE
         val limits = rule.defaults.capture
         val index = snapshot.index(limits)
         val form = PopupDetector.detect(snapshot, index) ?: run { backTried = false; return PopupOutcome.NONE }
@@ -127,7 +128,7 @@ class PopupHandler(
 
     /** 场景的第一个 tap 要点哪儿：没有 tap / 在弹窗这一层上 / 被弹窗盖住（或找不到）。 */
     private fun sceneTapPlace(scene: Scene, snapshot: ScreenSnapshot, rule: Rule, form: PopupForm): SceneTap {
-        val tap = scene.actions.firstOrNull { it is RuleAction.Tap } as RuleAction.Tap? ?: return SceneTap.NONE
+        val tap = scene.actions.flatten().firstOrNull { it is RuleAction.Tap } as RuleAction.Tap? ?: return SceneTap.NONE
         return when (val t = SelectorEvaluator.target(tap.selector, snapshot, rule.defaults.capture)) {
             is TapTarget.Node -> if (form.onTop(t.entry)) SceneTap.ON_POPUP else SceneTap.BENEATH
             is TapTarget.Point -> if (form.bounds.contains(t.x, t.y)) SceneTap.ON_POPUP else SceneTap.BENEATH

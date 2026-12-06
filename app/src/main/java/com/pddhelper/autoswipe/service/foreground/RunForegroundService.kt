@@ -88,12 +88,13 @@ class RunForegroundService : Service() {
     private suspend fun observe() {
         combine(
             RunStateHub.state, SchedulerController.stats, SchedulerController.profileName,
-            AppData.settings, SchedulerController.nextSwipeAtMs, SchedulerController.gestureIssue,
+            AppData.settings, SchedulerController.nextSwipeAtMs, SchedulerController.gestureIssue, SchedulerController.runContext,
         ) { vals ->
             @Suppress("UNCHECKED_CAST")
             Snapshot(
                 vals[0] as RunState, vals[1] as com.pddhelper.autoswipe.engine.scheduler.SchedulerStats, vals[2] as String,
                 vals[3] as com.pddhelper.autoswipe.data.AppSettings, vals[4] as Long?, vals[5] as String?,
+                vals[6] as com.pddhelper.autoswipe.automation.runner.RunContext,
             )
         }.collect { snap -> apply(snap) }
     }
@@ -105,6 +106,7 @@ class RunForegroundService : Service() {
         val settings: com.pddhelper.autoswipe.data.AppSettings,
         val next: Long?,
         val issue: String?,
+        val context: com.pddhelper.autoswipe.automation.runner.RunContext,
     )
 
     private fun isActive(s: RunState) = s == RunState.Running || s is RunState.AutoPaused || s == RunState.ManualPaused || s == RunState.Resting
@@ -119,14 +121,14 @@ class RunForegroundService : Service() {
             val o = overlay ?: OverlayController(this, callbacks).also { overlay = it }
             if (!o.isShown) o.show(settings.overlaySide, settings.overlayYFraction) { SchedulerController.nowMs() }
             o.setHidden(settings.hideOverlayWhenRunning && isActive(state))
-            o.render(OverlayModel(state, stats, profile, snap.next, SchedulerController.runStartedAtMs, snap.issue))
+            o.render(OverlayModel(state, stats, profile, snap.next, SchedulerController.runStartedAtMs, snap.issue, snap.context))
         } else {
             overlay?.destroy()
             overlay = null
         }
 
         // 3) 通知
-        val model = NotificationModel.from(state, stats, profile, overlayEnabled = settings.overlayEnabled, issue = snap.issue)
+        val model = NotificationModel.from(state, stats, profile, overlayEnabled = settings.overlayEnabled, issue = snap.issue, context = snap.context.describe(null))
         if (model != lastNotification) {
             lastNotification = model
             notifySafely(NOTIF_ID, buildNotification(model))
@@ -154,8 +156,12 @@ class RunForegroundService : Service() {
             if (prev != RunState.Stopped && now == RunState.Stopped) {
                 delay(300) // 停止原因在状态变化之后几毫秒内写入
                 val cause = SchedulerController.stopCause.value
-                if (cause == SchedulerController.StopCause.TIMER || cause == SchedulerController.StopCause.LIMIT) {
-                    val why = if (cause == SchedulerController.StopCause.TIMER) "已到设定的停止时间" else "已达到总运行上限"
+                if (cause == SchedulerController.StopCause.TIMER || cause == SchedulerController.StopCause.LIMIT || cause == SchedulerController.StopCause.TASKS_DONE) {
+                    val why = when (cause) {
+                        SchedulerController.StopCause.TIMER -> "已到设定的停止时间"
+                        SchedulerController.StopCause.TASKS_DONE -> "任务已全部完成"
+                        else -> "已达到总运行上限"
+                    }
                     val n = NotificationCompat.Builder(this, CHANNEL_ALERT)
                         .setSmallIcon(R.drawable.ic_notification)
                         .setContentTitle("已自动停止")

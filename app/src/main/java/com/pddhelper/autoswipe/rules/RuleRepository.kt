@@ -17,12 +17,16 @@ data class RuleSet(
     /**
      * 按前台包名选规则（第 7 轮的"只跑当前 App"）：先找明确列出该包名的规则，再退回通配规则（`*`）。
      * 通配规则是否适用由 [eligibleForWildcard] 决定（v1.1 守卫的"视频 App"判定：非本应用/桌面/系统界面）。
+     * [enabled] = 规则是否启用（会点击的规则默认停用，用户在主界面打开；停用时该 App 退回通配规则，即 v1.1 的上滑）。
      */
-    fun select(pkg: String?, eligibleForWildcard: Boolean): Rule? {
+    fun select(pkg: String?, eligibleForWildcard: Boolean, enabled: (Rule) -> Boolean = { true }): Rule? {
         if (pkg == null) return null
-        return rules.firstOrNull { !it.isWildcard && pkg in it.packages }
-            ?: if (eligibleForWildcard) rules.firstOrNull { it.isWildcard } else null
+        return rules.firstOrNull { !it.isWildcard && pkg in it.packages && enabled(it) }
+            ?: if (eligibleForWildcard) rules.firstOrNull { it.isWildcard && enabled(it) } else null
     }
+
+    /** 需要用户手动启用的规则（会点击的规则，第 9 轮）。 */
+    val optIn: List<Rule> get() = rules.filter { it.canClick }
 }
 
 /**

@@ -43,6 +43,7 @@ object AppData {
     private val K_LEARNED = stringPreferencesKey("learned_rule")
     private val K_CAL_POS = stringPreferencesKey("calib_pos")
     private val K_CAL_NEG = stringPreferencesKey("calib_neg")
+    private val K_ENABLED_RULES = androidx.datastore.preferences.core.stringSetPreferencesKey("enabled_rules")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null
@@ -83,6 +84,7 @@ object AppData {
             learnedRule = com.pddhelper.autoswipe.guard.LearnedRule.decode(prefs[K_LEARNED]),
             calibPositives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_POS]),
             calibNegatives = com.pddhelper.autoswipe.guard.PageFeatures.decodeList(prefs[K_CAL_NEG]),
+            enabledRules = prefs[K_ENABLED_RULES].orEmpty(),
         )
         // 升级后用已保存的样本按最新学习规则重算一次，不必让用户重新校准
         _settings.value.let { st ->
@@ -134,6 +136,7 @@ object AppData {
             s.learnedRule?.let { r -> it[K_LEARNED] = r.encode() } ?: it.remove(K_LEARNED)
             it[K_CAL_POS] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibPositives)
             it[K_CAL_NEG] = com.pddhelper.autoswipe.guard.PageFeatures.encodeList(s.calibNegatives)
+            it[K_ENABLED_RULES] = s.enabledRules
         }
     }
 

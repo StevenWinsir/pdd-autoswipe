@@ -83,6 +83,9 @@ fun MainScreen(
     onOpenCalibration: () -> Unit,
     onShowDisclaimer: () -> Unit,
     versionName: String,
+    taskRules: List<TaskRuleInfo> = emptyList(),
+    runContext: String? = null,
+    onToggleRule: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     Column(
         modifier = Modifier
@@ -103,6 +106,8 @@ fun MainScreen(
             profiles, activeId, settings, runState,
             onSelectProfile, onOverlayEnabled, onHideOverlayWhenRunning, onIgnorePageType, onDwellOverride, onStopSchedule, onOpenSettings,
         )
+
+        TaskRulesCard(taskRules, settings.enabledRules, runContext, onToggleRule)
 
         Text("权限检查清单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         PermissionItem(

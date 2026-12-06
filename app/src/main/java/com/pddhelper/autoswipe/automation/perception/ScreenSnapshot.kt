@@ -119,6 +119,9 @@ class ScreenSnapshot(
     @Volatile
     private var loaded: CapturedWindows? = null
 
+    /** 横屏（宽 > 高）；尺寸未知时为 false。 */
+    val landscape: Boolean get() = screenWidth > 0 && screenHeight > 0 && screenWidth > screenHeight
+
     /** 节点树是否已经采集过（调试日志区分"未采集"与"采到 0 个"）。 */
     val nodesLoaded: Boolean get() = loaded != null
 

@@ -1,0 +1,87 @@
+{
+ "_comment": "合成夹具（按交接书样例手写，未经真机采样）；真机采样后替换。",
+ "format": 1,
+ "foregroundPackage": "com.ss.android.ugc.aweme.lite",
+ "screen": [
+  1080,
+  2400
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "type": 1,
+   "layer": 0,
+   "pkg": "com.ss.android.ugc.aweme.lite",
+   "active": true,
+   "bounds": [
+    0,
+    0,
+    1080,
+    2400
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     0,
+     1080,
+     2400
+    ],
+    "children": [
+     {
+      "cls": "android.widget.TextView",
+      "text": "日常任务",
+      "bounds": [
+       40,
+       700,
+       400,
+       780
+      ]
+     },
+     {
+      "cls": "android.widget.LinearLayout",
+      "bounds": [
+       0,
+       820,
+       1080,
+       930
+      ],
+      "children": [
+       {
+        "cls": "android.widget.TextView",
+        "text": "看广告赚金币",
+        "bounds": [
+         40,
+         840,
+         640,
+         910
+        ]
+       },
+       {
+        "cls": "android.widget.TextView",
+        "text": "已完成",
+        "bounds": [
+         820,
+         840,
+         1040,
+         910
+        ],
+        "flags": "C"
+       }
+      ]
+     },
+     {
+      "cls": "android.widget.TextView",
+      "text": "今日已达上限，明天再来",
+      "bounds": [
+       40,
+       940,
+       900,
+       1000
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

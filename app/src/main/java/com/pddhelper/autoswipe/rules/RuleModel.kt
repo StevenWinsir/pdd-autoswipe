@@ -9,6 +9,8 @@ import com.pddhelper.autoswipe.automation.perception.CaptureLimits
  * （外加内置规则用的 `setting`）；选择器的文字/id/描述/类名/布尔标记与 `preset: learned:<名称>`。
  * 第 8 轮：动作 `tap` / `home` / `launch` 与 `optional`；选择器全部字段（`region` / `sizeMaxPct` / `inside` /
  * `hasChild` / `nearest` / `index` / `point` / `any` / `preset: closeIcon`）；App 专属弹窗 `popups`。
+ * 第 9 轮：动作 `swipe` / `waitUntil` / `waitCountdown` / `count` / `ifExists` / `repeat` / `finishTask` 与 `tap.expect`；
+ * 条件 `counter` / `elapsedS`；任务 `entry` / `budget`；场景 `allowLandscape` 生效。
  * 其余字段解析时报"暂不支持（第 N 轮）"，不会被静默忽略。
  */
 data class Rule(
@@ -28,8 +30,16 @@ data class Rule(
 ) {
     val isWildcard: Boolean get() = WILDCARD in packages
 
-    /** 第 7 轮没有编排：第一个任务即默认任务。 */
+    /** 第一个任务（没有编排时的默认任务；第 9 轮起任务按顺序依次执行，见 AppRunner）。 */
     val defaultTask: RuleTask get() = tasks.first()
+
+    /**
+     * 规则会点击（场景/入口里有 tap、launch，或有 App 专属弹窗）。会点击的规则：
+     * - 需要用户在主界面手动启用（内置的"只上滑"规则始终启用）；
+     * - 运行时"锁定"在目标 App：前台跳到别的 App（广告跳转、应用商店）交给恢复阶梯 L2 拉回，而不是像上滑规则那样跟着前台换规则。
+     */
+    val canClick: Boolean
+        get() = popups.isNotEmpty() || scenes.any { s -> s.actions.any { it.clicks() } } || tasks.any { t -> t.entry.any { it.clicks() } }
 
     fun scene(id: String): Scene? = scenes.firstOrNull { it.id == id }
 
@@ -59,16 +69,36 @@ data class RuleTask(
     val id: String,
     val name: String,
     val scenes: List<String>,
+    /** 任务入口（第 9 轮）：任务开始时、恢复阶梯 L3 重启 App 之后执行一遍，如 `[launch, tap "赚钱"]`。 */
+    val entry: List<RuleAction> = emptyList(),
+    /** 任务预算（第 9 轮）；null = 不限（只受全局会话/总上限约束）。 */
+    val budget: TaskBudget? = null,
+)
+
+/**
+ * 任务预算：任一项用完即结束任务。
+ * [minutes] 只计"运行中"的时间，任务开始时在区间里随机取一个值；[counter] + [dailyMax] = 按天计数达到上限即结束
+ * （开始前已达上限的任务直接跳过）。
+ */
+data class TaskBudget(
+    val minutes: ClosedFloatingPointRange<Double>? = null,
+    val counter: String? = null,
+    val dailyMax: Int? = null,
 )
 
 data class Scene(
     val id: String,
     val priority: Int = 0,
-    /** null = 沿用 `defaults.allowLandscape`（第 9 轮生效；本轮横屏仍由守卫暂停）。 */
+    /** null = 沿用 `defaults.allowLandscape`。横屏时只有允许横屏的场景能命中（第 9 轮）。 */
     val allowLandscape: Boolean? = null,
     /** null = 无条件命中。 */
     val match: Condition? = null,
     val actions: List<RuleAction>,
+    /**
+     * 在这个场景里是否做全局弹窗库 / "×"启发式 / 未知弹窗处理（默认 true；App 专属弹窗不受影响）。
+     * 激励广告播放页写 false：广告页的"×"多半是"跳过广告"，点了就拿不到奖励。
+     */
+    val interceptPopups: Boolean = true,
 )
 
 data class RecoveryConfig(
@@ -88,6 +118,15 @@ sealed interface Condition {
 
     /** 本应用的布尔设置（如 `ignorePageType`）；内置规则用来复现 v1 的开关语义。 */
     data class Setting(val name: String) : Condition
+
+    /** 今日计数器（第 9 轮）：`{ name, lt? , gte? }`，给出的边界都满足才成立。 */
+    data class Counter(val name: String, val lt: Int? = null, val gte: Int? = null) : Condition
+
+    /**
+     * 场景已停留时长（第 9 轮，秒）：在场景 `match` 里指"该场景连续命中了多久"（没在该场景里 = 0）；
+     * 在 `waitUntil` / `ifExists` 等动作里指"当前场景已停留多久"。
+     */
+    data class ElapsedS(val gte: Double? = null, val lt: Double? = null) : Condition
 }
 
 /**
@@ -168,11 +207,68 @@ sealed interface RuleAction {
      * 点击选择器命中的控件（第 8 轮）。**必经安全闸门**（`ClickSafety`）。
      * [optional] = 找不到目标时跳过本动作继续往下执行；否则本场景的动作序列到此为止，等下一轮。
      */
-    data class Tap(val selector: Selector, val optional: Boolean = false) : RuleAction
+    data class Tap(val selector: Selector, val optional: Boolean = false, val expect: TapExpect? = null) : RuleAction
 
     /** 全局回桌面键（第 8 轮；恢复阶梯 L3 用）。 */
     data object Home : RuleAction
 
     /** 拉起规则中的 App（第 8 轮；取规则 `packages` 里第一个已安装的）。 */
     data object Launch : RuleAction
+
+    /** 单次方向滑动（第 9 轮，翻任务列表等）：沿 [dir] 滑过可用区域 [distancePct]% 的距离。 */
+    data class Swipe(val dir: SwipeDir, val distancePct: Double = 40.0) : RuleAction
+
+    /**
+     * 等到条件成立（第 9 轮），每个 tickMs 看一次屏幕（期间仍处理弹窗）；[timeoutS] 秒后按 [onTimeout] 处理。
+     */
+    data class WaitUntil(val cond: Condition, val timeoutS: Double, val onTimeout: OnTimeout = OnTimeout.RECOVER) : RuleAction
+
+    /**
+     * 等倒计时（第 9 轮）：从命中 [textRegex] 的文字里解析剩余秒数（`CountdownParser`），等"剩余 + [extraS]"秒，最长 [maxS]；
+     * 解析不到就退化为"等到离开当前场景"（最长 [maxS]）。
+     */
+    data class WaitCountdown(
+        val textRegex: Regex? = null,
+        val extraS: ClosedFloatingPointRange<Double> = 1.0..3.0,
+        val maxS: Double,
+    ) : RuleAction
+
+    /** 今日计数器 +1（第 9 轮，按天持久化），预算和统计都用它。 */
+    data class Count(val name: String) : RuleAction
+
+    /** 简单分支（第 9 轮）。 */
+    data class IfExists(val cond: Condition, val then: List<RuleAction>, val otherwise: List<RuleAction> = emptyList()) : RuleAction
+
+    /** 重复执行（第 9 轮）：[times] 次，或直到 [until] 成立；内部上限 [MAX] 次，防止死循环。 */
+    data class Repeat(val times: Int? = null, val until: Condition? = null, val body: List<RuleAction>) : RuleAction {
+        companion object { const val MAX = 50 }
+    }
+
+    /** 主动结束当前任务（第 9 轮），如"今日次数已领完"文字出现时。 */
+    data object FinishTask : RuleAction
+}
+
+/** tap 的期望（第 9 轮）：点击后 [timeoutS] 秒内应进入 [scenes] 之一；否则重试一次，仍不行交给恢复阶梯。 */
+data class TapExpect(val scenes: List<String>, val timeoutS: Double = 8.0)
+
+enum class SwipeDir { UP, DOWN, LEFT, RIGHT }
+
+/** `waitUntil` 超时后：交给恢复阶梯（默认）/ 继续执行后面的动作 / 结束任务。 */
+enum class OnTimeout { RECOVER, CONTINUE, FINISH_TASK }
+
+/** 动作（含 ifExists/repeat 的子动作）是否会点击。 */
+fun RuleAction.clicks(): Boolean = when (this) {
+    is RuleAction.Tap, RuleAction.Launch -> true
+    is RuleAction.IfExists -> then.any { it.clicks() } || otherwise.any { it.clicks() }
+    is RuleAction.Repeat -> body.any { it.clicks() }
+    else -> false
+}
+
+/** 展开 ifExists/repeat，按书写顺序列出全部动作（校验与"场景第一个 tap"判断用）。 */
+fun List<RuleAction>.flatten(): List<RuleAction> = flatMap { a ->
+    when (a) {
+        is RuleAction.IfExists -> listOf(a) + a.then.flatten() + a.otherwise.flatten()
+        is RuleAction.Repeat -> listOf(a) + a.body.flatten()
+        else -> listOf(a)
+    }
 }
