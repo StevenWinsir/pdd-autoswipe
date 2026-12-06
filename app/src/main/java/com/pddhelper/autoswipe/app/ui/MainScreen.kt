@@ -86,6 +86,9 @@ fun MainScreen(
     taskRules: List<TaskRuleInfo> = emptyList(),
     runContext: String? = null,
     onToggleRule: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenTools: () -> Unit = {},
+    onOpenRuleManager: () -> Unit = {},
+    onOpenSamples: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -108,6 +111,8 @@ fun MainScreen(
         )
 
         TaskRulesCard(taskRules, settings.enabledRules, runContext, onToggleRule)
+
+        RuleToolsCard(onOpenTools, onOpenRuleManager, onOpenSamples)
 
         Text("权限检查清单", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         PermissionItem(
@@ -149,6 +154,26 @@ fun MainScreen(
             RestrictedSettingsGuide(onOpenAppDetails)
         }
         Text("版本 $versionName", style = MaterialTheme.typography.bodySmall, color = Grey)
+    }
+}
+
+/** 规则生产工具（第 10 轮）：适配新 App = 示教一遍 + 微调。 */
+@Composable
+private fun RuleToolsCard(onOpenTools: () -> Unit, onOpenRuleManager: () -> Unit, onOpenSamples: () -> Unit) {
+    Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("规则工具（适配新 App）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                "工具条浮在目标 App 上：“检查”框出可点击控件并生成选择器；“采样”保存当前页面（测试夹具格式）；" +
+                    "“录制”记下你手动点的每一步，结束后生成规则草稿。工具只读页面、不会点击。",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(onClick = onOpenTools, modifier = Modifier.fillMaxWidth()) { Text("打开规则工具条（检查 / 采样 / 录制）") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenRuleManager, modifier = Modifier.weight(1f)) { Text("规则管理") }
+                OutlinedButton(onClick = onOpenSamples, modifier = Modifier.weight(1f)) { Text("采样管理") }
+            }
+        }
     }
 }
 

@@ -47,8 +47,12 @@ class SwipeAccessibilityService : AccessibilityService() {
                     lastEventClass = event.className?.toString()
                 }
             }
-            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START ->
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> {
+                com.pddhelper.autoswipe.tools.ToolsOverlay.onTouchStart()
                 if (isUserEvent(InterventionFilter.EventKind.TOUCH_START, config)) SchedulerController.onUserIntervention()
+            }
+            // 第 10 轮：只在示教录制期间订阅（见 setClickEventsEnabled），交给录制器
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> com.pddhelper.autoswipe.tools.ToolsOverlay.onViewClicked(this, event)
             // “忽略页面类型”时不再用拼多多内的滚动事件推断用户操作（其他 App 一律不用滚动推断，只认真实触摸）：直播间弹幕、轮播、自动播放等
             // 页面自身的滚动会被误当成“用户在滑”而反复暂停；真实触摸（触摸交互开始）和手势被取消仍然会让位。
             AccessibilityEvent.TYPE_VIEW_SCROLLED ->
@@ -65,6 +69,20 @@ class SwipeAccessibilityService : AccessibilityService() {
         return InterventionFilter.isUserEvent(kind, d.isBusy, since, config)
     }
 
+    /**
+     * 示教录制（第 10 轮，交接书 1.2 / 2.9）：录制期间临时订阅 `TYPE_VIEW_CLICKED`，录完立即取消。
+     * 平时不订阅：运行时不需要知道用户点了什么，也少一类事件。
+     */
+    fun setClickEventsEnabled(on: Boolean) {
+        val info = serviceInfo ?: return
+        val type = AccessibilityEvent.TYPE_VIEW_CLICKED
+        val next = if (on) info.eventTypes or type else info.eventTypes and type.inv()
+        if (next != info.eventTypes) {
+            info.eventTypes = next
+            serviceInfo = info
+        }
+    }
+
     override fun onInterrupt() {
         // 无需处理
     }
@@ -72,6 +90,7 @@ class SwipeAccessibilityService : AccessibilityService() {
     /** 用户在系统设置里关闭服务时系统会调用 onUnbind，据此立即进入异常状态。 */
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        com.pddhelper.autoswipe.tools.ToolsOverlay.onServiceGone()
         RunStateHub.dispatch(RunEvent.AccessibilityDisconnected)
         RunGuardian.onAccessibilityLost(this) // 运行期间立即提醒，不等闹钟
         return super.onUnbind(intent)
@@ -79,6 +98,7 @@ class SwipeAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        com.pddhelper.autoswipe.tools.ToolsOverlay.onServiceGone()
         RunStateHub.dispatch(RunEvent.AccessibilityDisconnected)
         RunGuardian.onAccessibilityLost(this)
         super.onDestroy()

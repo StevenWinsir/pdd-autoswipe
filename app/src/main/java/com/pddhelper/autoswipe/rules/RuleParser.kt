@@ -114,6 +114,10 @@ object RuleParser {
 
     private val ON_TIMEOUT = mapOf("recover" to OnTimeout.RECOVER, "continue" to OnTimeout.CONTINUE, "finishTask" to OnTimeout.FINISH_TASK)
 
+    /** `swipeFeed.dwellS` 的范围（与 `DwellOverride` 一致）。 */
+    private const val DWELL_MIN_S = 0.3
+    private const val DWELL_MAX_S = 600.0
+
     /** 任务入口里不能出现的动作：入口只负责"进到任务起点"。 */
     private val ENTRY_FORBIDDEN = setOf("swipeFeed", "finishTask", "waitCountdown")
 
@@ -501,13 +505,15 @@ object RuleParser {
             val a: RuleAction? = when (k) {
                 "swipeFeed" -> {
                     val so = obj(v, p) ?: return null
-                    keys(so, p, setOf("profile"), unsupported = mapOf("dwellS" to 10))
+                    keys(so, p, setOf("profile", "dwellS"))
                     val profile = string(so, "profile", "$p.profile", required = false)
                     if (profile != null) {
                         if (profile.isBlank()) err("$p.profile", "不能为空")
                         else if (ctx.knownProfiles != null && profile !in ctx.knownProfiles) err("$p.profile", "引用了不存在的方案：$profile")
                     }
-                    RuleAction.SwipeFeed(profile)
+                    // 第 10 轮：内联停留区间，范围与主界面"自定义上滑间隔"一致
+                    val dwell = so["dwellS"]?.let { range(it, "$p.dwellS", DWELL_MIN_S, DWELL_MAX_S) }?.let { (lo, hi) -> lo..hi }
+                    RuleAction.SwipeFeed(profile, dwell)
                 }
                 "wait" -> range(v, p, 0.0, 3600.0)?.let { (a, b) ->
                     if (a <= 0.0) { err(p, "等待时长必须大于 0"); null } else RuleAction.Wait(a, b)

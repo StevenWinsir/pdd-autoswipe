@@ -122,27 +122,53 @@ object SchedulerController {
     /** 当前规则 · 任务 · 场景 · 倒计时（交接书 2.13；第 9 轮起显示在悬浮窗/通知）。 */
     val runContext: StateFlow<RunContext> = _runContext.asStateFlow()
 
-    /** 规则是否启用：只上滑的规则始终启用；会点击的规则需要用户在主界面打开（第 9 轮）。 */
+    /**
+     * 规则是否启用：内置的只上滑规则始终启用；会点击的规则与全部导入的规则（第 10 轮）需要用户打开（第 9 轮）。
+     */
     fun isRuleEnabled(rule: com.pddhelper.autoswipe.rules.Rule): Boolean =
-        !rule.canClick || rule.id in AppData.settings.value.enabledRules
+        (!rule.canClick && builtinRules?.isUser(rule) != true) || rule.id in AppData.settings.value.enabledRules
 
-    /** 主界面"任务规则"列表：需要用户启用的内置规则。读取失败返回空列表。 */
+    /** 主界面"任务规则"列表：需要用户启用的规则。读取失败返回空列表。 */
     fun optInRules(): List<com.pddhelper.autoswipe.rules.Rule> = loadRules().first?.optIn.orEmpty()
 
-    /** 已加载的内置规则（首次开始时从 assets 读取并校验；失败则不能开始）。 */
+    /** 当前规则库（规则管理页、工具用）；读取失败为 null 与原因。 */
+    fun ruleSet(): Pair<RuleSet?, String?> = loadRules()
+
+    /** 校验规则用的上下文（已保存的方案名）。 */
+    fun ruleContext(): RuleContext = RuleContext(knownProfiles = AppData.profiles.value.all.map { it.name }.toSet())
+
+    /** 导入/删除规则后重新读取（第 10 轮）；运行中的引擎不受影响，下次开始时生效。 */
+    fun reloadRules() { builtinRules = null }
+
+    /** 场景/条件求值的环境（运行引擎与"试匹配"共用）。 */
+    fun matchEnv(rule: com.pddhelper.autoswipe.rules.Rule): MatchEnv {
+        val counters = com.pddhelper.autoswipe.data.CounterPrefs.counters(PddApp.instance)
+        return MatchEnv(
+            setting = { it == RuleContext.SETTING_IGNORE_PAGE_TYPE && AppData.settings.value.ignorePageType },
+            presets = BuiltinPresets.pddVideo { guardConfig.pageRules.copy(learned = AppData.settings.value.learnedRule) },
+            limits = rule.defaults.capture,
+            counter = { counters.get(rule.id, it) },
+            allowLandscape = rule.defaults.allowLandscape,
+        )
+    }
+
+    /** 已加载的规则（内置 + 第 10 轮导入的；首次开始时读取并校验；内置规则失败则不能开始）。 */
     @Volatile
     private var builtinRules: RuleSet? = null
 
     private fun loadRules(): Pair<RuleSet?, String?> {
         builtinRules?.let { return it to null }
         val set = try {
-            RuleRepository.loadBuiltin(PddApp.instance, RuleContext(knownProfiles = AppData.profiles.value.all.map { it.name }.toSet()))
+            RuleRepository.loadAll(PddApp.instance, ruleContext())
         } catch (e: java.io.IOException) {
-            return null to "内置规则读取失败：${e.message}"
+            return null to "规则读取失败：${e.message}"
         }
-        if (set.failures.isNotEmpty()) {
-            val (file, errs) = set.failures.entries.first()
+        // 导入的规则校验失败（如方案被删掉了）只跳过那一份，不影响开始；内置规则失败则不能开始
+        set.failures.entries.firstOrNull { !it.key.startsWith("user/") }?.let { (file, errs) ->
             return null to "内置规则 $file 校验失败：${errs.first()}"
+        }
+        set.failures.filterKeys { it.startsWith("user/") }.forEach { (file, errs) ->
+            DebugLog.write("rule skipped: $file ${errs.firstOrNull()?.path}")
         }
         if (set.globalPopupIssues.isNotEmpty()) return null to "全局弹窗库 ${RuleRepository.GLOBAL_POPUPS_FILE} 校验失败：${set.globalPopupIssues.first()}"
         if (set.byId(RuleRepository.ANY_VIDEO) == null) return null to "缺少内置规则 ${RuleRepository.ANY_VIDEO}"
@@ -262,6 +288,17 @@ object SchedulerController {
                 namedFeeds.getOrPut(p.name) { SwipeFeed(effectiveScheduler(p), random, actuator, RunStateHub.state, RunStateHub::dispatch, stats, log) }
             }
         }
+        // 第 10 轮：swipeFeed.dwellS（内联停留区间）= 方案参数 + 停留覆盖，同一组合复用同一实例
+        val dwellFeeds: (String?, ClosedFloatingPointRange<Double>) -> SwipeFeed = { profile, d ->
+            val base = profile?.let { n -> AppData.profiles.value.all.firstOrNull { it.name == n } } ?: AppData.activeProfile
+            val key = "${base.name}|${d.start}|${d.endInclusive}"
+            synchronized(namedFeeds) {
+                namedFeeds.getOrPut("dwell:$key") {
+                    val p = com.pddhelper.autoswipe.data.DwellOverride.apply(effectiveScheduler(base), com.pddhelper.autoswipe.data.DwellOverride(true, d.start, d.endInclusive))
+                    SwipeFeed(p, random, actuator, RunStateHub.state, RunStateHub::dispatch, stats, log)
+                }
+            }
+        }
         val budget = RunBudget({ feed.params }, random, clock, RunStateHub.state, RunStateHub::dispatch, stats, log)
         val pddPreset = BuiltinPresets.pddVideo { guardConfig.pageRules.copy(learned = AppData.settings.value.learnedRule) }
         val runner = AppRunner(
@@ -277,7 +314,7 @@ object SchedulerController {
                     limits = rule.defaults.capture,
                 )
             },
-            executor = ActionExecutor(feeds, actuator, engineRandom, RunStateHub.state, RunStateHub::dispatch, log, clicker),
+            executor = ActionExecutor(feeds, actuator, engineRandom, RunStateHub.state, RunStateHub::dispatch, log, clicker, dwellFeeds),
             budget = budget,
             tickRandom = engineRandom,
             clock = clock,

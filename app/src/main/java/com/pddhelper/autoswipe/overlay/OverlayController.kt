@@ -28,6 +28,8 @@ interface OverlayCallbacks {
     fun onPause()
     fun onResume()
     fun onStop()
+    /** 第 10 轮：打开规则工具条（检查 / 采样 / 录制）。 */
+    fun onTools() {}
     /** 拖动松手并吸附后，位置变化，用于记忆。 */
     fun onPlacementChanged(side: OverlaySide, yFraction: Float)
 }
@@ -75,6 +77,7 @@ class OverlayController(
     private lateinit var btnStart: Button
     private lateinit var btnPause: Button
     private lateinit var btnStop: Button
+    private lateinit var btnTools: Button
     private lateinit var lp: WindowManager.LayoutParams
 
     private var side = OverlaySide.RIGHT
@@ -191,9 +194,10 @@ class OverlayController(
             if (model.state == RunState.ManualPaused) callbacks.onResume() else callbacks.onPause()
         }
         btnStop = button("停止") { callbacks.onStop() }
+        btnTools = button("工具") { callbacks.onTools() }
         val buttons = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            listOf(btnStart, btnPause, btnStop).forEach {
+            listOf(btnStart, btnPause, btnStop, btnTools).forEach {
                 addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
             }
         }

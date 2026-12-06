@@ -122,6 +122,8 @@ class RuleRig(
     today: LocalDate = LocalDate.of(2026, 12, 6),
     presetCounters: Map<String, Int> = emptyMap(),
     unknownMaxS: Int? = null,
+    /** 第 10 轮：不在内置规则里的规则（示教生成的草稿等），排在内置规则前面。 */
+    extraRules: List<Rule> = emptyList(),
 ) {
     val hub = FakeHub()
     val logs = mutableListOf<String>()
@@ -141,7 +143,7 @@ class RuleRig(
     }
     private val all = EngineTestKit.builtinRules()
     val rules = RuleSet(
-        ruleIds.map { id -> all.byId(id)!!.let { r -> unknownMaxS?.let { r.copy(recovery = r.recovery.copy(unknownSceneMaxS = it)) } ?: r } },
+        extraRules + ruleIds.map { id -> all.byId(id)!!.let { r -> unknownMaxS?.let { r.copy(recovery = r.recovery.copy(unknownSceneMaxS = it)) } ?: r } },
         globalPopups = all.globalPopups,
     )
     private val endless = SchedulerParams(sessionMin = DoubleRange(1e6, 1e6), totalLimitMin = 1e8, longDwellProb = 0.0, revisitProb = 0.0, shortSwipeProb = 0.0)

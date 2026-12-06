@@ -132,5 +132,11 @@ private fun MainRoute(viewModel: MainViewModel) {
         onToggleRule = viewModel::setRuleEnabled,
         onOpenGestureTest = { context.startActivity(android.content.Intent(context, GestureTestActivity::class.java)) },
         onOpenClickTest = { context.startActivity(android.content.Intent(context, ClickTestActivity::class.java)) },
+        onOpenTools = {
+            val err = com.pddhelper.autoswipe.tools.ToolsOverlay.open()
+            android.widget.Toast.makeText(context, err ?: "工具条已打开：切到目标 App 后使用", android.widget.Toast.LENGTH_LONG).show()
+        },
+        onOpenRuleManager = { context.startActivity(android.content.Intent(context, RuleManagerActivity::class.java)) },
+        onOpenSamples = { context.startActivity(android.content.Intent(context, SamplesActivity::class.java)) },
     )
 }

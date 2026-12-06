@@ -136,14 +136,15 @@ class RuleParserTest {
 
     @Test
     fun `unsupported features in this round are rejected explicitly, not ignored`() {
-        // 第 9 轮起 expect/waitCountdown/counter/budget/entry 已支持（见 RuleParserRound9Test）；仍未支持的第 10/12 轮功能必须明确报错
+        // 第 9 轮起 expect/waitCountdown/counter/budget/entry 已支持（见 RuleParserRound9Test）；第 10 轮起 swipeFeed.dwellS 已支持；
+        // 仍未支持的第 12 轮功能必须明确报错
         val e = errors(
             mutate("\"cls\": \"TextView\"", "\"preset\": \"ocr:领取\"")
                 .replace("{ \"swipeFeed\": { \"profile\": \"快速\" } }", "{ \"swipeFeed\": { \"dwellS\": [1, 3] } }"),
         )
         e.assertHas("scenes[1].match.any[1].exists.preset", "第 12 轮")
-        e.assertHas("scenes[0].actions[0].swipeFeed.dwellS", "第 10 轮")
-        assertTrue("第 9 轮的功能不应再报暂不支持：$e", e.none { "第 9 轮" in it.message })
+        assertTrue("dwellS 第 10 轮起已支持：$e", e.none { "dwellS" in it.path })
+        assertTrue("第 9/10 轮的功能不应再报暂不支持：$e", e.none { "第 9 轮" in it.message || "第 10 轮" in it.message })
     }
 
     @Test
