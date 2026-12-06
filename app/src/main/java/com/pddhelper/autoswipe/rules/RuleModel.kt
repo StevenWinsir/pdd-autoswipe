@@ -194,8 +194,12 @@ data class PctPoint(val x: Double, val y: Double)
 
 /** 场景动作。 */
 sealed interface RuleAction {
-    /** v1 的拟人上滑 + 停留节奏；[profile] 为 null = 用户当前选中的方案。 */
-    data class SwipeFeed(val profile: String? = null) : RuleAction
+    /**
+     * v1 的拟人上滑 + 停留节奏；[profile] 为 null = 用户当前选中的方案。
+     * [dwellS]（第 10 轮）= 内联停留区间（秒）：用它覆盖方案的停留设置（平均取中点，其余参数仍取方案），
+     * 与主界面"自定义上滑间隔"同一种覆盖方式。
+     */
+    data class SwipeFeed(val profile: String? = null, val dwellS: ClosedFloatingPointRange<Double>? = null) : RuleAction
 
     /** 随机等待 [minS]～[maxS] 秒（只在运行中计时）。 */
     data class Wait(val minS: Double, val maxS: Double) : RuleAction

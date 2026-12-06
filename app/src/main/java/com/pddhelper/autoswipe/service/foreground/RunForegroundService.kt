@@ -183,6 +183,9 @@ class RunForegroundService : Service() {
         override fun onPause() = SchedulerController.pause()
         override fun onResume() = SchedulerController.resume()
         override fun onStop() = SchedulerController.stop()
+        override fun onTools() {
+            com.pddhelper.autoswipe.tools.ToolsOverlay.open()?.let { Toast.makeText(this@RunForegroundService, it, Toast.LENGTH_LONG).show() }
+        }
         override fun onPlacementChanged(side: OverlaySide, yFraction: Float) {
             AppData.updateSettings { it.copy(overlaySide = side, overlayYFraction = yFraction) }
         }

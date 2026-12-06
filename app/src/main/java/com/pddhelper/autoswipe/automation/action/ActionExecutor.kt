@@ -83,6 +83,11 @@ class ActionExecutor(
     private val log: SchedulerLog = SchedulerLog.NONE,
     /** 点击入口（第 8 轮）；null = 本执行器不允许点击（tap 一律按"找不到目标"处理）。 */
     private val clicker: Clicker? = null,
+    /**
+     * 带内联停留区间（`swipeFeed.dwellS`，第 10 轮）的 swipeFeed 实例：方案名 + 区间 → 实例（同一组合复用同一实例）。
+     * null = 不支持内联区间，退回方案本身的停留设置。
+     */
+    private val dwellFeeds: ((profile: String?, dwellS: ClosedFloatingPointRange<Double>) -> SwipeFeed)? = null,
 ) {
     suspend fun execute(actions: List<RuleAction>, budget: RunBudget, ctx: ExecContext? = null): ActionOutcome {
         for (a in actions) {
@@ -93,7 +98,10 @@ class ActionExecutor(
     }
 
     private suspend fun executeOne(a: RuleAction, budget: RunBudget, ctx: ExecContext?): ActionOutcome = when (a) {
-        is RuleAction.SwipeFeed -> feeds(a.profile).round(budget).also { ctx?.invalidate() }
+        is RuleAction.SwipeFeed -> {
+            val f = a.dwellS?.let { d -> dwellFeeds?.invoke(a.profile, d) } ?: feeds(a.profile)
+            f.round(budget).also { ctx?.invalidate() }
+        }
         is RuleAction.Wait -> {
             val ms = (random.uniform(a.minS, a.maxS) * 1000.0).toLong()
             log.log("wait ${ms}ms")

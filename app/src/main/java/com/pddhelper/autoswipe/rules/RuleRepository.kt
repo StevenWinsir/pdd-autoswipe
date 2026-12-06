@@ -11,7 +11,13 @@ data class RuleSet(
     val failures: Map<String, List<RuleIssue>> = emptyMap(),
     val globalPopups: List<PopupRule> = emptyList(),
     val globalPopupIssues: List<RuleIssue> = emptyList(),
+    /** 用户导入的规则 id（第 10 轮）：放在 [rules] 最前面，同 id 时遮住内置规则。 */
+    val userIds: Set<String> = emptySet(),
+    /** 被同 id 导入规则遮住的内置规则 id → 版本（删掉导入的那份即恢复）。 */
+    val shadowed: Map<String, String> = emptyMap(),
 ) {
+    fun isUser(rule: Rule): Boolean = rule.id in userIds
+
     fun byId(id: String): Rule? = rules.firstOrNull { it.id == id }
 
     /**
@@ -25,13 +31,13 @@ data class RuleSet(
             ?: if (eligibleForWildcard) rules.firstOrNull { it.isWildcard && enabled(it) } else null
     }
 
-    /** 需要用户手动启用的规则（会点击的规则，第 9 轮）。 */
-    val optIn: List<Rule> get() = rules.filter { it.canClick }
+    /** 需要用户手动启用的规则（会点击的规则，第 9 轮；第 10 轮起还有全部导入的规则）。 */
+    val optIn: List<Rule> get() = rules.filter { it.canClick || isUser(it) }
 }
 
 /**
- * 规则库（交接书 2.4 / 3）。第 7 轮只有内置规则（`assets/rules/` 目录下的 JSON）；
- * 用户导入（`files/rules/`）在第 10 轮加入。解析逻辑是纯函数 [parseAll]，JVM 可测。
+ * 规则库（交接书 2.4 / 3）：内置规则（`assets/rules/` 目录下的 JSON）+ 第 10 轮起用户导入的规则
+ * （应用私有目录 `files/rules/`，见 `UserRuleStore`）。解析逻辑是纯函数 [parseAll] / [parseLayered]，JVM 可测。
  */
 object RuleRepository {
     const val ASSET_DIR = "rules"
@@ -63,11 +69,36 @@ object RuleRepository {
         return RuleSet(rules, failures, global?.popups.orEmpty(), global?.errors.orEmpty())
     }
 
-    /** 读取 APK 内置规则（不需要任何权限，不联网）。 */
-    fun loadBuiltin(context: Context, ctx: RuleContext = RuleContext()): RuleSet {
+    /**
+     * 内置 + 导入（第 10 轮）：导入的规则排在前面（同一个包名优先用导入的规则），同 id 的导入规则遮住内置规则。
+     * 导入规则的失败记在 `user/<文件名>` 下，不影响内置规则加载；全局弹窗库只来自内置。
+     */
+    fun parseLayered(builtin: Map<String, String>, user: Map<String, String>, ctx: RuleContext = RuleContext()): RuleSet {
+        val b = parseAll(builtin, ctx)
+        val u = parseAll(user.filterKeys(::isRuleFile), ctx)
+        val userIds = u.rules.map { it.id }.toSet()
+        val shadowed = b.rules.filter { it.id in userIds }.associate { it.id to it.version }
+        return RuleSet(
+            rules = u.rules + b.rules.filter { it.id !in userIds },
+            failures = b.failures + u.failures.mapKeys { "user/${it.key}" },
+            globalPopups = b.globalPopups,
+            globalPopupIssues = b.globalPopupIssues,
+            userIds = userIds,
+            shadowed = shadowed,
+        )
+    }
+
+    /** APK 内置规则的源文本（文件名 → 文本）。 */
+    fun builtinSources(context: Context): Map<String, String> {
         val am = context.assets
         val names = am.list(ASSET_DIR).orEmpty().filter { isRuleFile(it) || it == GLOBAL_POPUPS_FILE }
-        val sources = names.associateWith { n -> am.open("$ASSET_DIR/$n").bufferedReader(Charsets.UTF_8).use { it.readText() } }
-        return parseAll(sources, ctx)
+        return names.associateWith { n -> am.open("$ASSET_DIR/$n").bufferedReader(Charsets.UTF_8).use { it.readText() } }
     }
+
+    /** 读取 APK 内置规则（不需要任何权限，不联网）。 */
+    fun loadBuiltin(context: Context, ctx: RuleContext = RuleContext()): RuleSet = parseAll(builtinSources(context), ctx)
+
+    /** 内置 + 导入的全部规则。 */
+    fun loadAll(context: Context, ctx: RuleContext = RuleContext()): RuleSet =
+        parseLayered(builtinSources(context), UserRuleStore.sources(context), ctx)
 }

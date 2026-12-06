@@ -65,6 +65,20 @@
             android:name=".app.ui.ClickTestActivity"
             android:exported="false" />
 
+        <!-- 第 10 轮：规则生产工具 -->
+        <activity
+            android:name=".app.ui.RuleManagerActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".app.ui.RuleEditorActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".app.ui.SamplesActivity"
+            android:exported="false" />
+
         <service
             android:name=".service.accessibility.SwipeAccessibilityService"
             android:exported="false"

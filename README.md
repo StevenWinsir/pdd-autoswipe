@@ -57,7 +57,7 @@
 - `builtin.any_video`：任意视频 App，`swipeFeed`（拟人上滑 + 停留节奏）。
 - `builtin.pdd_video`：拼多多，视频页用页面校准学到的规则识别；页面类型暂停仍按“忽略页面类型”开关由守卫裁决。
 
-目前支持的规则字段：动作 `swipeFeed` / `wait` / `back` / `tap` / `home` / `launch` / `swipe` / `waitUntil` / `waitCountdown` / `count` / `ifExists` / `repeat` / `finishTask`（`tap` 可带 `optional`、`expect` + `timeoutS`），条件 `all` / `any` / `not` / `exists` / `activity` / `counter` / `elapsedS`，选择器的 id / 文字 / 描述 / 类名 / 布尔标记、`region` / `sizeMaxPct` / `inside` / `hasChild` / `nearest` / `index` / `any` / `point`（坐标兜底，会警告）与 `preset: learned:pdd_video` / `closeIcon`，任务的 `entry` / `budget`，场景的 `allowLandscape` / `popups`，以及 App 专属弹窗 `popups`。多 App 编排（v2.2）、OCR（v2.3）在后续版本加入（规则里写了会被明确报“暂不支持”）。打开调试日志可以看到每一轮的 `tick rule=… scene=… capture=…ms nodes=…`。
+目前支持的规则字段：动作 `swipeFeed` / `wait` / `back` / `tap` / `home` / `launch` / `swipe` / `waitUntil` / `waitCountdown` / `count` / `ifExists` / `repeat` / `finishTask`（`tap` 可带 `optional`、`expect` + `timeoutS`），条件 `all` / `any` / `not` / `exists` / `activity` / `counter` / `elapsedS`，选择器的 id / 文字 / 描述 / 类名 / 布尔标记、`region` / `sizeMaxPct` / `inside` / `hasChild` / `nearest` / `index` / `any` / `point`（坐标兜底，会警告）与 `preset: learned:pdd_video` / `closeIcon`，任务的 `entry` / `budget`，场景的 `allowLandscape` / `popups`，以及 App 专属弹窗 `popups`；`swipeFeed` 可带内联停留区间 `dwellS: [最短, 最长]`（v2.1 起）。多 App 编排（v2.2）、OCR（v2.3）在后续版本加入（规则里写了会被明确报“暂不支持”）。打开调试日志可以看到每一轮的 `tick rule=… scene=… capture=…ms nodes=…`。
 
 ### 点击与安全闸门（v1.3 起）
 
@@ -74,5 +74,18 @@
 - **恢复阶梯**：认不出页面先等（L0），超过 `unknownSceneMaxS` 一半按返回（L1，最多 2 次）；广告跳到应用商店等其他 App 时先返回再拉回目标 App（L2）；还不行就回桌面重启 App 并重新执行入口（L3）；同一任务 10 分钟内第 3 次重启时放弃该任务（L4，记“规则可能失效”），没有下一个任务就暂停交给你。回到桌面/本应用、灭屏、触摸屏幕仍由守卫暂停，阶梯不介入。
 - 激励广告常横屏播放：场景写 `allowLandscape: true` 后横屏不再暂停（只有这些场景能在横屏时命中）；广告播放页写 `"popups": false`，不会把广告的“×/跳过”当弹窗点掉。
 - 悬浮窗与通知显示“App · 任务 今日进度 · 场景 倒计时 · 恢复级别”。
+
+### 规则生产工具：适配一个新 App（v2.1 起）
+
+主界面“规则工具”：
+
+1. **打开规则工具条**（也可从悬浮球面板的“工具”打开）：一条浮在目标 App 上的小条，三个按钮都在 3 秒倒计时后采集当前页面（留时间切到目标 App）。工具只读页面、**不会点击**；需要无障碍服务已连接。
+   - **检查**：用半透明框画出所有可点击控件（“文字节点”可同时显示文字），点框看 viewId、文字、描述、类名、边界百分比，下面是能唯一命中它的选择器（按 id → 文字/描述 → 同行参照 `nearest` → 父容器 → 序号 → 坐标排序，全部在同一页面回验过），点“复制”粘进规则。
+   - **采样**：把当前页面存成测试夹具格式（本机私有目录），在“采样管理”里改名（分组 = 规则 id，文件名 = `<场景>_<序号>`，`none` = 应认不出）、删除、导出到“下载/pdd-autoswipe/fixtures/<规则id>/”。导出目录与 `src/test/resources/fixtures/` 结构相同，整个拷进去即可当夹具；列表里会预先显示“引擎会认成哪个场景”。采样文件含页面文字，注意不要外传。
+   - **录制（示教）**：点“录制”后在目标 App 里手动走一遍（如：点“看广告” → 等广告结束 → 点“关闭”），再点“停止”。每一步生成一个场景（match = 该页面独有的文字或 id）+ 一个 tap；两步间隔超过 10 秒时自动加 `waitUntil`。广告 SDK / WebView 等自绘页面可能收不到点击事件：触摸后页面变了却没录到点击的一步会提示“这一步没录到，请手动补规则”，草稿里用 `_todo` 标出。运行中不能录制。
+2. **规则管理**：内置 + 导入的规则列表（名称、版本、包名、启用开关、健康度占位），从文件或剪贴板导入（先校验，错误一次全部列出并带字段路径）、导出、编辑、删除。导入的规则存在本机私有目录，同 id 时代替内置规则（删除后恢复），**导入的规则默认停用**。
+3. **规则编辑页**：JSON 文本编辑 + 实时校验；“试匹配”：选一个场景，切到目标 App，3 秒后悬浮卡片告诉你 match 命中与否、引擎会认成哪个场景、每个 tap 命中了哪个控件（高亮）以及安全闸门会不会拦。示教录完自动打开草稿。
+
+典型流程：录制一遍 → 在编辑页补 `count` 与 `budget` → 逐个场景试匹配 → 保存 → 规则管理里打开开关 → 开始运行。
 
 更多设计与分轮记录见 `handoff_unified.md`、`handoff_pinduoduo.md`、`PROGRESS.md`。
