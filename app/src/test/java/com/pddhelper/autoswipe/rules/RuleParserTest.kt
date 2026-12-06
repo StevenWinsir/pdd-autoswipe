@@ -96,8 +96,10 @@ class RuleParserTest {
         assertEquals(listOf(EngineTestKit.PDD), pdd.packages)
         assertEquals("拼多多规则沿用 v1 的采集限量", CaptureLimits.LEGACY.maxDepth, pdd.defaults.capture.maxDepth)
         assertEquals(CaptureLimits.LEGACY.maxNodes, pdd.defaults.capture.maxNodes)
-        // 每个场景都只做 swipeFeed（第 7 轮行为不变：上滑能力全部由内置规则驱动）
-        for (r in set.rules) for (s in r.scenes) assertEquals(listOf(RuleAction.SwipeFeed()), s.actions)
+        // 上滑类内置规则的每个场景都只做 swipeFeed（第 7 轮行为不变：上滑能力全部由内置规则驱动）。
+        // 第 9 轮起另有会点击的任务规则（默认停用，见 RuleParserRound9Test）。
+        for (r in set.rules.filter { !it.canClick }) for (s in r.scenes) assertEquals(listOf(RuleAction.SwipeFeed()), s.actions)
+        assertEquals(setOf(RuleRepository.ANY_VIDEO, RuleRepository.PDD_VIDEO), set.rules.filter { !it.canClick }.map { it.id }.toSet())
     }
 
     @Test
@@ -134,20 +136,14 @@ class RuleParserTest {
 
     @Test
     fun `unsupported features in this round are rejected explicitly, not ignored`() {
-        // 第 8 轮起 tap/popups/region 已支持（见 RuleParserRound8Test）；仍未支持的第 9/12 轮功能必须明确报错
+        // 第 9 轮起 expect/waitCountdown/counter/budget/entry 已支持（见 RuleParserRound9Test）；仍未支持的第 10/12 轮功能必须明确报错
         val e = errors(
-            mutate("{ \"back\": true }", "{ \"tap\": { \"text\": \"关闭\" }, \"expect\": [\"video_feed\"] }")
-                .replace("{ \"wait\": [0.8, 2.0] }", "{ \"waitCountdown\": { \"maxS\": 90 } }")
-                .replace("{ \"activity\": \"*RewardVideoActivity\" }", "{ \"counter\": { \"name\": \"ad\", \"lt\": 3 } }")
-                .replace("\"cls\": \"TextView\"", "\"preset\": \"ocr:领取\"")
-                .replace("\"name\": \"刷视频\",", "\"name\": \"刷视频\", \"budget\": { \"minutes\": 30 }, \"entry\": [ { \"launch\": true } ],"),
+            mutate("\"cls\": \"TextView\"", "\"preset\": \"ocr:领取\"")
+                .replace("{ \"swipeFeed\": { \"profile\": \"快速\" } }", "{ \"swipeFeed\": { \"dwellS\": [1, 3] } }"),
         )
-        e.assertHas("scenes[1].actions[1].expect", "第 9 轮")
-        e.assertHas("scenes[1].actions[0].waitCountdown", "第 9 轮")
-        e.assertHas("scenes[1].match.any[0].counter", "第 9 轮")
         e.assertHas("scenes[1].match.any[1].exists.preset", "第 12 轮")
-        e.assertHas("tasks[0].budget", "第 9 轮")
-        e.assertHas("tasks[0].entry", "第 9 轮")
+        e.assertHas("scenes[0].actions[0].swipeFeed.dwellS", "第 10 轮")
+        assertTrue("第 9 轮的功能不应再报暂不支持：$e", e.none { "第 9 轮" in it.message })
     }
 
     @Test

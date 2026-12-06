@@ -1,0 +1,45 @@
+{
+ "_comment": "合成夹具（按交接书样例手写，未经真机采样）；真机采样后替换。 横屏、自绘无文字：靠 Activity 类名识别。",
+ "format": 1,
+ "foregroundPackage": "com.ss.android.ugc.aweme.lite",
+ "activity": "com.ss.android.excitingvideo.ExcitingVideoActivity",
+ "screen": [
+  2400,
+  1080
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "type": 1,
+   "layer": 0,
+   "pkg": "com.ss.android.ugc.aweme.lite",
+   "active": true,
+   "bounds": [
+    0,
+    0,
+    2400,
+    1080
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     0,
+     2400,
+     1080
+    ],
+    "children": [
+     {
+      "cls": "android.view.View",
+      "bounds": [
+       0,
+       0,
+       2400,
+       1080
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

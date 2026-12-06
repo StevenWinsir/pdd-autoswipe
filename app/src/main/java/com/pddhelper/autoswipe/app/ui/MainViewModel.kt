@@ -66,6 +66,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setIgnorePageType(on: Boolean) = AppData.updateSettings { it.copy(ignorePageType = on) }
 
+    /** 第 9 轮：任务规则（会点击的内置规则）列表与今日进度。 */
+    private val _taskRules = MutableStateFlow<List<TaskRuleInfo>>(emptyList())
+    val taskRules: StateFlow<List<TaskRuleInfo>> = _taskRules.asStateFlow()
+    val runContext: StateFlow<com.pddhelper.autoswipe.automation.runner.RunContext> = SchedulerController.runContext
+
+    fun refreshTaskRules() {
+        val counters = com.pddhelper.autoswipe.data.CounterPrefs.counters(getApplication())
+        _taskRules.value = SchedulerController.optInRules().map { r ->
+            TaskRuleInfo(r.id, r.name, r.packages, r.tasks.map { t ->
+                val b = t.budget
+                if (b?.counter != null && b.dailyMax != null) "${t.name} ${counters.get(r.id, b.counter)}/${b.dailyMax}" else t.name
+            })
+        }
+    }
+
+    fun setRuleEnabled(id: String, on: Boolean) = AppData.updateSettings { s ->
+        s.copy(enabledRules = if (on) s.enabledRules + id else s.enabledRules - id)
+    }
+
     fun setHideOverlayWhenRunning(on: Boolean) = AppData.updateSettings { it.copy(hideOverlayWhenRunning = on) }
 
     fun setStopSchedule(s: StopSchedule) = AppData.updateSettings { it.copy(stopSchedule = s) }
@@ -80,6 +99,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun acceptDisclaimer() = AppData.updateSettings { it.copy(acceptedDisclaimerVersion = Disclaimer.VERSION) }
 
     fun refresh() {
+        refreshTaskRules()
         _permissions.value = checker.snapshot()
     }
 }

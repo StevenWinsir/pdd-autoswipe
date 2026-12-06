@@ -47,6 +47,8 @@ data class GuardSnapshot(
     val ignorePageType: Boolean = false,
     /** 前台是设备默认桌面（由环境通过 PackageManager 解析）。 */
     val foregroundIsHome: Boolean = false,
+    /** 第 9 轮：前台 App 的规则声明了允许横屏的场景（激励广告常横屏播放）；横屏不暂停，交给场景识别。 */
+    val landscapeAllowed: Boolean = false,
 )
 
 sealed interface GuardVerdict {
@@ -54,12 +56,16 @@ sealed interface GuardVerdict {
     data class Pause(val reason: AutoPauseReason) : GuardVerdict
 }
 
-/** 纯函数：快照 → 裁决。优先级：灭屏锁屏 > 离开 App > 横屏 > 页面类型。 */
+/**
+ * 纯函数：快照 → 裁决。优先级：灭屏锁屏 > 离开 App > 横屏 > 页面类型。
+ * "离开 App"只指回到桌面/本应用/系统界面（用户主动离开）；跳到别的 App（广告跳转、应用商店）不在这里暂停，
+ * 由规则引擎的恢复阶梯处理（第 9 轮）。横屏在前台规则声明了 allowLandscape 时不暂停。
+ */
 object GuardEvaluator {
     fun evaluate(s: GuardSnapshot, config: GuardConfig): GuardVerdict = when {
         !s.screenOn || s.locked -> GuardVerdict.Pause(AutoPauseReason.SCREEN_OFF)
         !isVideoApp(s, config) -> GuardVerdict.Pause(AutoPauseReason.LEFT_APP)
-        s.landscape -> GuardVerdict.Pause(AutoPauseReason.LANDSCAPE)
+        s.landscape && !s.landscapeAllowed -> GuardVerdict.Pause(AutoPauseReason.LANDSCAPE)
         else -> {
             // 用户选择“忽略页面类型”：页面类型完全不参与判断（前台是视频 App、竖屏、亮屏仍然是前提）
             // 非拼多多的 App 没有页面识别规则，同样不做页面判断。

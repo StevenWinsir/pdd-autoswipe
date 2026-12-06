@@ -1,0 +1,90 @@
+{
+  "_comment": "B 类（看广告领奖型）草稿：抖音极速版“赚钱”页的“看广告赚金币”。点“去领取/去观看” → 广告倒计时 → 奖励到账后关闭 → 计数。选择器全部按文字/结构写（未用控件 id 与坐标），未经真机采样：真机首次运行前请用调试日志观察场景识别，按实际文字修改。会点击的规则默认停用，需在主界面“任务规则”里打开。",
+  "schema": 1,
+  "id": "builtin.douyin_lite",
+  "name": "抖音极速版",
+  "version": "2.0.0",
+  "packages": ["com.ss.android.ugc.aweme.lite"],
+  "appVersionHint": "未采样（草稿）",
+  "defaults": { "tickMs": [600, 1000] },
+  "tasks": [
+    {
+      "id": "reward_ads",
+      "name": "看广告领奖励",
+      "entry": [
+        { "launch": true },
+        { "wait": [2, 4] },
+        { "tap": { "textAny": ["来赚钱", "赚钱"] }, "optional": true },
+        { "wait": [1.5, 3] }
+      ],
+      "budget": { "counter": "ad_reward", "dailyMax": 10, "minutes": [35, 45] },
+      "scenes": ["limit_reached", "reward_dialog", "ad_done", "ad_playing", "task_center"]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "task_center",
+      "_comment": "赚钱页：找“看广告赚金币”这一行的按钮。",
+      "priority": 10,
+      "match": { "all": [
+        { "exists": { "textAny": ["日常任务", "赚钱任务", "金币收益"] } },
+        { "exists": { "textRegex": "看广告.*金币" } }
+      ]},
+      "actions": [
+        { "tap": { "textAny": ["去领取", "去观看", "领福利", "去完成"], "nearest": { "textRegex": "看广告.*金币" } },
+          "expect": ["ad_playing", "ad_done"], "timeoutS": 10 }
+      ]
+    },
+    {
+      "id": "ad_playing",
+      "_comment": "激励视频播放中：等倒计时走完。广告页的“×”多半是“跳过”，所以本场景不做全局弹窗/×处理（popups=false）。",
+      "priority": 30,
+      "allowLandscape": true,
+      "popups": false,
+      "match": { "any": [
+        { "activity": "*RewardVideo*" },
+        { "activity": "*ExcitingVideo*" },
+        { "exists": { "textRegex": "\\d+\\s*[sS秒]\\s*后?(可)?(领取|获得)?(奖励|金币)?$" } },
+        { "exists": { "textRegex": "^(广告|奖励)?\\s*\\d+\\s*[sS秒]$" } }
+      ]},
+      "actions": [
+        { "waitCountdown": { "textRegex": "(\\d+)\\s*[sS秒]", "extraS": [1, 3], "maxS": 90 } }
+      ]
+    },
+    {
+      "id": "ad_done",
+      "_comment": "奖励已到账：稍等后关闭广告；回到赚钱页（或出现奖励弹窗）才计数，关不掉交给恢复阶梯。",
+      "priority": 40,
+      "allowLandscape": true,
+      "popups": false,
+      "match": { "exists": { "textAny": ["奖励已领取", "已领取奖励", "已获得奖励", "领取成功", "奖励已发放"] } },
+      "actions": [
+        { "wait": [0.8, 2.0] },
+        { "tap": { "any": [ { "textAny": ["关闭", "关闭广告", "跳过"] }, { "desc": "关闭" }, { "preset": "closeIcon" } ] },
+          "expect": ["task_center", "reward_dialog"], "timeoutS": 8 },
+        { "count": "ad_reward" }
+      ]
+    },
+    {
+      "id": "reward_dialog",
+      "_comment": "关闭广告后的“恭喜获得”弹窗。",
+      "priority": 50,
+      "match": { "exists": { "textRegex": "^恭喜(你)?获得" } },
+      "actions": [
+        { "tap": { "textAny": ["开心收下", "我知道了", "好的", "收下"] } }
+      ]
+    },
+    {
+      "id": "limit_reached",
+      "_comment": "今日次数用完：结束任务。",
+      "priority": 60,
+      "match": { "exists": { "textRegex": "(今日|今天).*(已达上限|已领完|明天再来)" } },
+      "actions": [ { "finishTask": true } ]
+    }
+  ],
+  "popups": [
+    { "id": "upgrade", "match": { "exists": { "textAny": ["发现新版本", "版本更新"] } }, "tap": { "textAny": ["以后再说", "暂不更新", "稍后更新"] } },
+    { "id": "teen_mode", "match": { "exists": { "textContains": "青少年模式" } }, "tap": { "textAny": ["我知道了", "知道了"] } }
+  ],
+  "recovery": { "unknownSceneMaxS": 20, "sameSceneMaxRepeat": 6 }
+}

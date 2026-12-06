@@ -41,6 +41,8 @@ data class OverlayModel(
     val runStartedAtMs: Long? = null,
     /** 最近一次手势失败原因 / 被安全闸门拦截的文字（仅“无法执行手势”“安全闸门已拦截”“点击过于频繁”暂停时显示）。 */
     val issue: String? = null,
+    /** 第 9 轮：App · 任务 · 场景 · 倒计时。 */
+    val context: com.pddhelper.autoswipe.automation.runner.RunContext = com.pddhelper.autoswipe.automation.runner.RunContext(),
 )
 
 /**
@@ -120,7 +122,7 @@ class OverlayController(
         val s = m.state
         (ball.background as GradientDrawable).setColor(OverlayColors.forState(s))
         tvStatus.text = s.displayText()
-        tvProfile.text = "方案：${m.profileName}"
+        tvProfile.text = m.context.describe(nowMs()) ?: "方案：${m.profileName}"
         val active = s == RunState.Running || s is RunState.AutoPaused || s == RunState.ManualPaused || s == RunState.Resting
         btnStart.isEnabled = s == RunState.Idle || s == RunState.Stopped
         btnPause.text = if (s == RunState.ManualPaused) "继续" else "暂停"
@@ -154,6 +156,7 @@ class OverlayController(
             m.state == RunState.ManualPaused || m.state == RunState.Resting
         val elapsed = if (active && started != null) ((nowMs() - started) / 1000).coerceAtLeast(0) else 0
         tvCounts.text = "已上滑 ${m.stats.swipes} 次 · 运行 %02d:%02d:%02d".format(elapsed / 3600, elapsed / 60 % 60, elapsed % 60)
+        m.context.describe(nowMs())?.let { tvProfile.text = it }
         val next = m.nextSwipeAtMs
         tvNext.text = if (m.state == RunState.Running && next != null) {
             "下次滑动：${((next - nowMs() + 999) / 1000).coerceAtLeast(0)} 秒后"

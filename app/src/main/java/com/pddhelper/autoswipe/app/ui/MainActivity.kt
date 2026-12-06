@@ -44,6 +44,8 @@ private fun MainRoute(viewModel: MainViewModel) {
     val runState by viewModel.runState.collectAsState()
     val stats by viewModel.schedulerStats.collectAsState()
     val gestureIssue by viewModel.gestureIssue.collectAsState()
+    val taskRules by viewModel.taskRules.collectAsState()
+    val runCtx by viewModel.runContext.collectAsState()
     val quickTest by viewModel.quickTest.collectAsState()
     val fixedSeed by viewModel.fixedSeed.collectAsState()
     val runMessage by viewModel.runMessage.collectAsState()
@@ -125,6 +127,9 @@ private fun MainRoute(viewModel: MainViewModel) {
         onOpenKeepAlive = { context.startActivity(android.content.Intent(context, KeepAliveActivity::class.java)) },
         onShowDisclaimer = { showDisclaimer = true },
         versionName = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "" },
+        taskRules = taskRules,
+        runContext = runCtx.describe(null),
+        onToggleRule = viewModel::setRuleEnabled,
         onOpenGestureTest = { context.startActivity(android.content.Intent(context, GestureTestActivity::class.java)) },
         onOpenClickTest = { context.startActivity(android.content.Intent(context, ClickTestActivity::class.java)) },
     )

@@ -14,6 +14,8 @@ enum class EndCause(val label: String) {
     USER("手动停止"),
     TIMER("到达定时"),
     LIMIT("达到总运行上限"),
+    /** 第 9 轮：规则的任务全部完成（预算/今日次数用完）。 */
+    TASKS_DONE("任务全部完成"),
     FAULT("异常中断（如无障碍断开）"),
     /** 进程被系统终止：下次启动时由仓库补记。 */
     INTERRUPTED("被系统终止"),

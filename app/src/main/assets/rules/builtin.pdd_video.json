@@ -3,7 +3,7 @@
   "schema": 1,
   "id": "builtin.pdd_video",
   "name": "拼多多视频",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "packages": ["com.xunmeng.pinduoduo"],
   "defaults": { "capture": { "maxDepth": 14, "maxNodes": 600 }, "globalPopups": false },
   "tasks": [

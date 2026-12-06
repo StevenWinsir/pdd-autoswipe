@@ -7,6 +7,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.pddhelper.autoswipe.automation.action.Actuator
 import com.pddhelper.autoswipe.automation.safety.ApprovedTap
 import com.pddhelper.autoswipe.engine.gesture.TapPlanner
+import com.pddhelper.autoswipe.engine.gesture.DirectionalSwipe
+import com.pddhelper.autoswipe.rules.SwipeDir
 import com.pddhelper.autoswipe.engine.gesture.GestureResult
 import com.pddhelper.autoswipe.engine.gesture.Pt
 import com.pddhelper.autoswipe.overlay.OverlayZones
@@ -41,7 +43,22 @@ class AccessibilityActuator(
     private val onOk: () -> Unit = {},
     /** false = 跳过节点点击，直接用手势点按（点击测试页验证兜底路径用）。 */
     private val nodeClick: Boolean = true,
+    /** 单次方向滑动（第 9 轮 `swipe` 动作）；null = 不支持。 */
+    private val directional: DirectionalSwipe? = null,
 ) : Actuator {
+    override suspend fun swipeDir(dir: SwipeDir, distancePct: Double): Boolean {
+        val gen = directional ?: run { onIssue("本执行器不支持方向滑动"); return false }
+        val svc = SwipeAccessibilityService.instance ?: run { onIssue("无障碍服务实例为空（服务未连接）"); return false }
+        if (!gate()) { onIssue("发前确认未通过（守卫判定暂停或处于用户介入暂停期）"); return false }
+        val area = ScreenAreaResolver.resolve(svc) ?: run { onIssue("取不到手势可用区域：${ScreenAreaResolver.describe(svc)}"); return false }
+        val plan = gen.plan(dir, distancePct, area, OverlayZones.zones()) ?: run { onIssue("无法生成 $dir 滑动路径"); return false }
+        planLog(describe(SwipeKind.NEXT, plan, area).replaceFirst("NEXT", "DIR_$dir"))
+        val r = svc.gestureDispatcher.dispatch(plan, singleStroke = true)
+        if (r == GestureResult.COMPLETED) { onOk(); return true }
+        onIssue("方向滑动未完成（$r）")
+        return false
+    }
+
     override suspend fun swipe(kind: SwipeKind): GestureResult? {
         val svc = SwipeAccessibilityService.instance ?: return fail("无障碍服务实例为空（服务未连接）")
         if (!gate()) return fail("发前确认未通过（守卫判定暂停或处于用户介入暂停期）")

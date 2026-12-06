@@ -14,7 +14,8 @@ data class NotificationModel(
     enum class Action(val label: String) { PAUSE("暂停"), RESUME("继续") }
 
     companion object {
-        fun from(state: RunState, stats: SchedulerStats, profileName: String, overlayEnabled: Boolean, issue: String? = null): NotificationModel {
+        /** @param context 第 9 轮：当前 App · 任务 · 场景（`RunContext.describe`），null = 不在规则任务里。 */
+        fun from(state: RunState, stats: SchedulerStats, profileName: String, overlayEnabled: Boolean, issue: String? = null, context: String? = null): NotificationModel {
             val active = state == RunState.Running || state is RunState.AutoPaused ||
                 state == RunState.ManualPaused || state == RunState.Resting
             val action = when {
@@ -23,6 +24,7 @@ data class NotificationModel(
                 else -> null
             }
             var base = "方案：$profileName · 已上滑 ${stats.swipes} 次"
+            if (active && context != null) base += "\n$context"
             // "无法执行手势"：把具体原因直接放进通知，不用切回本应用就能看到
             if (state is RunState.AutoPaused && state.reason.showsDetail && issue != null) {
                 base += "\n原因：$issue"

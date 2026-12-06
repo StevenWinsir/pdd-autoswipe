@@ -42,9 +42,14 @@ class SceneFixtureTest {
                 val snap = EngineTestKit.loadFixture(f)
                 val eligible = GuardEvaluator.isVideoApp(snap.foregroundPackage, snap.foregroundIsHome, GuardConfig())
                 assertEquals("${f.name}：前台包名应选中规则 ${rule.id}", rule.id, rules.select(snap.foregroundPackage, eligible)?.id)
-                val m = SceneMatcher.match(snap, rule.scenesOf(rule.defaultTask), EngineTestKit.env(rule))
-                assertEquals("${rule.id}/${f.name}", expectedScene(f.name), m.scene?.id)
-                assertTrue("${rule.id}/${f.name} 不应有歧义：${m.ambiguous}", m.ambiguous.isEmpty())
+                // 多任务规则（第 9 轮）：按文件名里的场景找到它所属的任务，在该任务的场景里识别；none = 每个任务都认不出
+                val expected = expectedScene(f.name)
+                val tasks = if (expected == null) rule.tasks else rule.tasks.filter { expected in it.scenes }.ifEmpty { listOf(rule.defaultTask) }
+                for (task in tasks) {
+                    val m = SceneMatcher.match(snap, rule.scenesOf(task), EngineTestKit.env(rule))
+                    assertEquals("${rule.id}/${f.name}（任务 ${task.id}）", expected, m.scene?.id)
+                    assertTrue("${rule.id}/${f.name} 不应有歧义：${m.ambiguous}", m.ambiguous.isEmpty())
+                }
                 checked++
             }
         }

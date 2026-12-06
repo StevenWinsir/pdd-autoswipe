@@ -57,7 +57,7 @@
 - `builtin.any_video`：任意视频 App，`swipeFeed`（拟人上滑 + 停留节奏）。
 - `builtin.pdd_video`：拼多多，视频页用页面校准学到的规则识别；页面类型暂停仍按“忽略页面类型”开关由守卫裁决。
 
-目前支持的规则字段：动作 `swipeFeed` / `wait` / `back` / `tap` / `home` / `launch`（`tap` 可带 `optional`），条件 `all` / `any` / `not` / `exists` / `activity`，选择器的 id / 文字 / 描述 / 类名 / 布尔标记、`region` / `sizeMaxPct` / `inside` / `hasChild` / `nearest` / `index` / `any` / `point`（坐标兜底，会警告）与 `preset: learned:pdd_video` / `closeIcon`，以及 App 专属弹窗 `popups`。等待类动作、恢复阶梯、多 App 编排在后续版本加入（规则里写了会被明确报“暂不支持”）。打开调试日志可以看到每一轮的 `tick rule=… scene=… capture=…ms nodes=…`。
+目前支持的规则字段：动作 `swipeFeed` / `wait` / `back` / `tap` / `home` / `launch` / `swipe` / `waitUntil` / `waitCountdown` / `count` / `ifExists` / `repeat` / `finishTask`（`tap` 可带 `optional`、`expect` + `timeoutS`），条件 `all` / `any` / `not` / `exists` / `activity` / `counter` / `elapsedS`，选择器的 id / 文字 / 描述 / 类名 / 布尔标记、`region` / `sizeMaxPct` / `inside` / `hasChild` / `nearest` / `index` / `any` / `point`（坐标兜底，会警告）与 `preset: learned:pdd_video` / `closeIcon`，任务的 `entry` / `budget`，场景的 `allowLandscape` / `popups`，以及 App 专属弹窗 `popups`。多 App 编排（v2.2）、OCR（v2.3）在后续版本加入（规则里写了会被明确报“暂不支持”）。打开调试日志可以看到每一轮的 `tick rule=… scene=… capture=…ms nodes=…`。
 
 ### 点击与安全闸门（v1.3 起）
 
@@ -65,5 +65,14 @@
 - 点击执行：先对节点执行无障碍点击，失败或节点已变化时在控件中心区域发 60～120 ms 的点按手势（避开悬浮球）。
 - 弹窗拦截三层：规则里的 `popups` → 全局弹窗库 `assets/rules/_global_popups.json`（只在检测到弹窗时、只在弹窗范围内找“以后再说/我知道了/关闭/跳过…”）→ “×”启发式。认不出的弹窗先按一次返回键，仍在则自动保存一份**采样**（本机私有目录，最多 30 份，含页面文字），可在“运行统计”页导出，用来补充弹窗库。内置的上滑规则关闭了全局弹窗库，行为与 v1.2 一致。
 - 主界面“点击测试页”可在本应用内自测：节点点击、手势点按、按描述点图标、假弹窗被关闭、“立即支付”被拦截。
+
+### 任务规则、等待与恢复阶梯（v2.0 起）
+
+- **三类玩法**：A 定时上滑（`builtin.pdd_video` / `builtin.any_video`，与 v1 相同）；B 看广告领奖（`builtin.douyin_lite`，抖音极速版：点“去领取” → 等倒计时 → 奖励到账后关闭 → 计数，每天最多 10 次）；C 任务中心（`builtin.kuaishou_lite`，快手极速版：签到，然后做浏览类任务，每天最多 3 个）。
+- **B、C 两份规则是草稿**：按常见文字写的，没有经过真机采样。会点击的规则**默认停用**，在主界面“任务规则（会自动点击）”里打开；停用时该 App 仍按 v1.1 上滑。第一次用请打开调试日志，看每轮的 `tick … scene=…` 是否认对了场景，按实际文字改规则。
+- 一条规则可以有多个任务，按顺序执行：任务开始先执行 `entry`（如拉起 App、点“赚钱”）；`budget` 里的分钟数（只计运行中时间）或今日计数上限 `dailyMax` 用完就进入下一个任务；全部完成后自动停止（通知“任务已全部完成”）。今日计数按天保存在本机，跨天归零，进程被杀也不丢。
+- **恢复阶梯**：认不出页面先等（L0），超过 `unknownSceneMaxS` 一半按返回（L1，最多 2 次）；广告跳到应用商店等其他 App 时先返回再拉回目标 App（L2）；还不行就回桌面重启 App 并重新执行入口（L3）；同一任务 10 分钟内第 3 次重启时放弃该任务（L4，记“规则可能失效”），没有下一个任务就暂停交给你。回到桌面/本应用、灭屏、触摸屏幕仍由守卫暂停，阶梯不介入。
+- 激励广告常横屏播放：场景写 `allowLandscape: true` 后横屏不再暂停（只有这些场景能在横屏时命中）；广告播放页写 `"popups": false`，不会把广告的“×/跳过”当弹窗点掉。
+- 悬浮窗与通知显示“App · 任务 今日进度 · 场景 倒计时 · 恢复级别”。
 
 更多设计与分轮记录见 `handoff_unified.md`、`handoff_pinduoduo.md`、`PROGRESS.md`。

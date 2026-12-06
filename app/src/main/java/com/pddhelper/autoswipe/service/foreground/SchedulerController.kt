@@ -101,7 +101,7 @@ object SchedulerController {
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
 
     /** 停止原因：通知据此区分"用户停止"与"到点自动停止"（5.7）。 */
-    enum class StopCause { USER, TIMER, LIMIT }
+    enum class StopCause { USER, TIMER, LIMIT, TASKS_DONE }
 
     private val _stopCause = MutableStateFlow<StopCause?>(null)
     val stopCause: StateFlow<StopCause?> = _stopCause.asStateFlow()
@@ -119,8 +119,15 @@ object SchedulerController {
     val gestureIssue: StateFlow<String?> = _gestureIssue.asStateFlow()
 
     private val _runContext = MutableStateFlow(RunContext())
-    /** 当前规则 · 任务 · 场景（交接书 2.13；第 9 轮起显示在悬浮窗/通知）。 */
+    /** 当前规则 · 任务 · 场景 · 倒计时（交接书 2.13；第 9 轮起显示在悬浮窗/通知）。 */
     val runContext: StateFlow<RunContext> = _runContext.asStateFlow()
+
+    /** 规则是否启用：只上滑的规则始终启用；会点击的规则需要用户在主界面打开（第 9 轮）。 */
+    fun isRuleEnabled(rule: com.pddhelper.autoswipe.rules.Rule): Boolean =
+        !rule.canClick || rule.id in AppData.settings.value.enabledRules
+
+    /** 主界面"任务规则"列表：需要用户启用的内置规则。读取失败返回空列表。 */
+    fun optInRules(): List<com.pddhelper.autoswipe.rules.Rule> = loadRules().first?.optIn.orEmpty()
 
     /** 已加载的内置规则（首次开始时从 assets 读取并校验；失败则不能开始）。 */
     @Volatile
@@ -214,6 +221,11 @@ object SchedulerController {
             state = RunStateHub.state,
             dispatch = RunStateHub::dispatch,
             alert = svc?.let { VibrateAlert(it) } ?: GuardAlert.NONE,
+            // 第 9 轮：前台 App 的规则有允许横屏的场景（激励广告）时横屏不暂停，由场景识别决定
+            landscapeAllowed = { pkg ->
+                rules.select(pkg, eligibleForWildcard = true, enabled = ::isRuleEnabled)
+                    ?.let { r -> r.defaults.allowLandscape || r.scenes.any { it.allowLandscape == true } } ?: false
+            },
         )
         this.guard = guard
         // 日志带方案名：运行中切换方案后，从日志可确认新参数何时生效
@@ -231,6 +243,7 @@ object SchedulerController {
         val reportBlock: (String) -> Unit = { _gestureIssue.value = it }
         val actuator = AccessibilityActuator(
             planner, TapPlanner(engineRandom), gate = guard::preSwipeCheck,
+            directional = com.pddhelper.autoswipe.engine.gesture.DirectionalSwipe(engineRandom),
             planLog = { DebugLog.write("[RUN $tag] $it") },
             onIssue = reportIssue,
             onOk = { if (_gestureIssue.value != null) _gestureIssue.value = null },
@@ -270,6 +283,16 @@ object SchedulerController {
             clock = clock,
             popups = popupHandler,
             log = log,
+            counters = com.pddhelper.autoswipe.data.CounterPrefs.counters(appCtx),
+            ruleEnabled = ::isRuleEnabled,
+            state = RunStateHub.state,
+            dispatch = RunStateHub::dispatch,
+            expectLeave = guard::expectLeave,
+            onTasksDone = { _stopCause.value = StopCause.TASKS_DONE },
+            onStale = { r, t ->
+                _gestureIssue.value = "规则可能失效：${r.name} · ${t.name}（10 分钟内 3 次重启仍未恢复）"
+                DebugLog.write("[RUN $tag] rule stale: ${r.id} task=${t.id}")
+            },
         )
         DebugLog.write("[RUN $tag] engine rules=" + rules.rules.joinToString(",") { "${it.id}@${it.version}" })
         _stats.value = SchedulerStats()
@@ -285,6 +308,8 @@ object SchedulerController {
                 launch {
                     RunStateHub.state.collect { st ->
                         if (tracker.onState(st) && st is RunState.AutoPaused) DebugLog.write("[RUN $tag] pause AUTO reason=${st.reason}")
+                        // 用户回到桌面/本应用：解除对目标 App 的锁定，回来时按前台重新选规则（第 9 轮）
+                        if (st is RunState.AutoPaused && st.reason == com.pddhelper.autoswipe.state.AutoPauseReason.LEFT_APP) runner.releasePin()
                     }
                 }
                 while (true) {
@@ -315,6 +340,8 @@ object SchedulerController {
                 _runContext.value = RunContext()
                 // 没有人标记原因而状态已是"已停止" = 调度器自己到了总运行上限
                 if (RunStateHub.state.value == RunState.Stopped && _stopCause.value == null) _stopCause.value = StopCause.LIMIT
+                // 任务全部完成：onTasksDone 先于状态变化写入了原因；停止事件被拒（如已暂停）时不算完成
+                if (RunStateHub.state.value != RunState.Stopped && _stopCause.value == StopCause.TASKS_DONE) _stopCause.value = null
                 finishRecord(tracker, tag, stats.value, appCtx)
             }
         }
@@ -328,6 +355,7 @@ object SchedulerController {
             st == RunState.Stopped -> when (_stopCause.value) {
                 StopCause.TIMER -> EndCause.TIMER
                 StopCause.LIMIT -> EndCause.LIMIT
+                StopCause.TASKS_DONE -> EndCause.TASKS_DONE
                 else -> EndCause.USER
             }
             st is RunState.Error -> EndCause.FAULT

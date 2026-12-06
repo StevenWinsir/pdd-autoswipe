@@ -1,0 +1,66 @@
+{
+ "_comment": "合成夹具（按交接书样例手写，未经真机采样）；真机采样后替换。",
+ "format": 1,
+ "foregroundPackage": "com.ss.android.ugc.aweme.lite",
+ "activity": "com.bytedance.sdk.openadsdk.activity.TTRewardVideoActivity",
+ "screen": [
+  1080,
+  2400
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "type": 1,
+   "layer": 0,
+   "pkg": "com.ss.android.ugc.aweme.lite",
+   "active": true,
+   "bounds": [
+    0,
+    0,
+    1080,
+    2400
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     0,
+     1080,
+     2400
+    ],
+    "children": [
+     {
+      "cls": "android.view.View",
+      "bounds": [
+       0,
+       300,
+       1080,
+       2000
+      ]
+     },
+     {
+      "cls": "android.widget.TextView",
+      "text": "奖励已领取",
+      "bounds": [
+       700,
+       80,
+       940,
+       150
+      ]
+     },
+     {
+      "cls": "android.widget.ImageView",
+      "desc": "关闭",
+      "bounds": [
+       960,
+       70,
+       1050,
+       160
+      ],
+      "flags": "C"
+     }
+    ]
+   }
+  }
+ ]
+}

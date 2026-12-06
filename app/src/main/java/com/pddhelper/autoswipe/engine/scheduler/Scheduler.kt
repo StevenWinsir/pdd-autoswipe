@@ -92,7 +92,7 @@ class Scheduler(
                 ActionOutcome.TERMINATED -> return
                 ActionOutcome.TOTAL_END -> { budget.finishTotal(); return }
                 ActionOutcome.SESSION_END -> { if (!budget.rest()) return }
-                ActionOutcome.DONE, ActionOutcome.INTERRUPTED, ActionOutcome.NOT_FOUND -> Unit
+                ActionOutcome.DONE, ActionOutcome.INTERRUPTED, ActionOutcome.NOT_FOUND, ActionOutcome.RECOVER, ActionOutcome.FINISH_TASK -> Unit
             }
         }
     }

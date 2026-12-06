@@ -38,6 +38,10 @@ class RunBudget(
 ) {
     private var sessionDeadline = 0L
     private var totalDeadline = 0L
+    private var startedAt = 0L
+
+    /** 暂停与休息的累计时长（第 9 轮：任务预算只计运行中时间）。 */
+    private var notRunningMs = 0L
 
     private val _nextSwipeAtMs = MutableStateFlow<Long?>(null)
 
@@ -46,6 +50,7 @@ class RunBudget(
 
     /** 在"运行中"状态下、主循环开始前调用一次：定下总上限并开始第一个会话。 */
     fun start() {
+        startedAt = clock.nowMs()
         totalDeadline = clock.nowMs() + minToMs(params().totalLimitMin)
         startSession()
     }
@@ -65,13 +70,18 @@ class RunBudget(
         val restMs = minToMs(random.uniform(p.restMin.min, p.restMin.max))
         stats.update { it.copy(rests = it.rests + 1) }
         log.log("rest start, length=${restMs}ms")
-        val restDeadline = clock.nowMs() + restMs
-        while (state.value == RunState.Resting) {
-            val now = clock.nowMs()
-            if (now >= totalDeadline) { finishTotal(); return false }
-            if (now >= restDeadline) break
-            val slice = minOf(restDeadline, totalDeadline) - now
-            withTimeoutOrNull(slice) { state.first { it != RunState.Resting } }
+        val restStart = clock.nowMs()
+        val restDeadline = restStart + restMs
+        try {
+            while (state.value == RunState.Resting) {
+                val now = clock.nowMs()
+                if (now >= totalDeadline) { finishTotal(); return false }
+                if (now >= restDeadline) break
+                val slice = minOf(restDeadline, totalDeadline) - now
+                withTimeoutOrNull(slice) { state.first { it != RunState.Resting } }
+            }
+        } finally {
+            notRunningMs += clock.nowMs() - restStart
         }
         if (state.value == RunState.Resting) dispatch(RunEvent.RestFinished)
         // 休息被暂停打断时也开新会话：休息的目的已达到，且暂停时长会被顺延计入
@@ -83,6 +93,15 @@ class RunBudget(
         log.log("total limit reached")
         dispatch(RunEvent.LimitReached)
     }
+
+    /** 第 9 轮：规则的任务全部完成，结束本次运行（与到达总上限同一个状态事件）。 */
+    fun finishTasks() {
+        log.log("all tasks finished")
+        dispatch(RunEvent.LimitReached)
+    }
+
+    /** 本次运行"运行中"的累计时长（不含暂停与休息），任务的分钟预算用它计时。 */
+    fun runningMs(): Long = clock.nowMs() - startedAt - notRunningMs
 
     /**
      * 等到状态为"运行中"。暂停期间挂起，并把会话/总上限的截止时间顺延暂停时长。
@@ -97,6 +116,7 @@ class RunBudget(
                         val d = clock.nowMs() - it
                         sessionDeadline += d
                         totalDeadline += d
+                        notRunningMs += d
                     }
                     return true
                 }

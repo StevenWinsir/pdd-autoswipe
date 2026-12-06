@@ -36,8 +36,25 @@ class GuardController(
     private val state: StateFlow<RunState>,
     private val dispatch: (RunEvent) -> Boolean,
     private val alert: GuardAlert = GuardAlert.NONE,
+    /** 第 9 轮：前台包名的规则是否允许横屏（有 allowLandscape 的场景）。 */
+    private val landscapeAllowed: (String?) -> Boolean = { false },
 ) {
     private var holdUntilMs = Long.MIN_VALUE
+
+    /** 恢复阶梯 L3 回桌面重启目标 App 期间：前台是桌面属于预期，不按"离开 App"暂停。 */
+    @Volatile
+    private var leaveOkUntilMs = Long.MIN_VALUE
+
+    /** 接下来 [ms] 毫秒内前台离开目标 App（回桌面再拉起）是引擎自己做的，不暂停。 */
+    fun expectLeave(ms: Long) { leaveOkUntilMs = clock.nowMs() + ms }
+
+    private fun evaluate(): GuardVerdict {
+        val raw = env.capture()
+        val snap = if (raw.landscape) raw.copy(landscapeAllowed = landscapeAllowed(raw.foregroundPackage)) else raw
+        val v = GuardEvaluator.evaluate(snap, config)
+        if (v is GuardVerdict.Pause && v.reason == AutoPauseReason.LEFT_APP && clock.nowMs() < leaveOkUntilMs) return GuardVerdict.Ok
+        return v
+    }
     private var okStreak = 0
     private var prevHoldPause = false
     private var unknownStreak = 0
@@ -76,7 +93,7 @@ class GuardController(
             if (state.value == RunState.Running) dispatch(RunEvent.AutoPause(AutoPauseReason.USER_TOUCH))
             return false
         }
-        val verdict = GuardEvaluator.evaluate(env.capture(), config)
+        val verdict = evaluate()
         if (verdict is GuardVerdict.Pause) {
             pauseFor(verdict.reason)
             return false
@@ -98,7 +115,7 @@ class GuardController(
         if (holdPause && !prevHoldPause && holdUntilMs <= clock.nowMs()) holdUntilMs = clock.nowMs() + randomHoldMs()
         prevHoldPause = holdPause
 
-        when (val verdict = GuardEvaluator.evaluate(env.capture(), config)) {
+        when (val verdict = evaluate()) {
             is GuardVerdict.Pause -> {
                 okStreak = 0
                 // “页面未识别”常是翻页动画/加载瞬间的一次性采样，连续几次都认不出才暂停（其他原因仍立即暂停）

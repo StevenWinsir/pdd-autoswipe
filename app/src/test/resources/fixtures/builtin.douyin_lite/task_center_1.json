@@ -1,0 +1,173 @@
+{
+ "_comment": "合成夹具（按交接书样例手写，未经真机采样）；真机采样后替换。",
+ "format": 1,
+ "foregroundPackage": "com.ss.android.ugc.aweme.lite",
+ "screen": [
+  1080,
+  2400
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "type": 1,
+   "layer": 0,
+   "pkg": "com.ss.android.ugc.aweme.lite",
+   "active": true,
+   "bounds": [
+    0,
+    0,
+    1080,
+    2400
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     0,
+     1080,
+     2400
+    ],
+    "children": [
+     {
+      "cls": "android.widget.TextView",
+      "text": "金币收益",
+      "bounds": [
+       40,
+       160,
+       400,
+       240
+      ]
+     },
+     {
+      "cls": "android.widget.TextView",
+      "text": "日常任务",
+      "bounds": [
+       40,
+       700,
+       400,
+       780
+      ]
+     },
+     {
+      "cls": "android.widget.LinearLayout",
+      "bounds": [
+       0,
+       820,
+       1080,
+       930
+      ],
+      "children": [
+       {
+        "cls": "android.widget.TextView",
+        "text": "看广告赚金币",
+        "bounds": [
+         40,
+         840,
+         640,
+         910
+        ]
+       },
+       {
+        "cls": "android.widget.TextView",
+        "text": "去领取",
+        "bounds": [
+         820,
+         840,
+         1040,
+         910
+        ],
+        "flags": "C"
+       }
+      ]
+     },
+     {
+      "cls": "android.widget.LinearLayout",
+      "bounds": [
+       0,
+       960,
+       1080,
+       1070
+      ],
+      "children": [
+       {
+        "cls": "android.widget.TextView",
+        "text": "浏览商品30秒得100金币",
+        "bounds": [
+         40,
+         980,
+         640,
+         1050
+        ]
+       },
+       {
+        "cls": "android.widget.TextView",
+        "text": "去完成",
+        "bounds": [
+         820,
+         980,
+         1040,
+         1050
+        ],
+        "flags": "C"
+       }
+      ]
+     },
+     {
+      "cls": "android.widget.LinearLayout",
+      "bounds": [
+       0,
+       1100,
+       1080,
+       1210
+      ],
+      "children": [
+       {
+        "cls": "android.widget.TextView",
+        "text": "下载App领金币",
+        "bounds": [
+         40,
+         1120,
+         640,
+         1190
+        ]
+       },
+       {
+        "cls": "android.widget.TextView",
+        "text": "去完成",
+        "bounds": [
+         820,
+         1120,
+         1040,
+         1190
+        ],
+        "flags": "C"
+       }
+      ]
+     },
+     {
+      "cls": "android.widget.TextView",
+      "text": "首页",
+      "bounds": [
+       0,
+       2280,
+       270,
+       2400
+      ],
+      "flags": "C"
+     },
+     {
+      "cls": "android.widget.TextView",
+      "text": "赚钱",
+      "bounds": [
+       270,
+       2280,
+       540,
+       2400
+      ],
+      "flags": "C"
+     }
+    ]
+   }
+  }
+ ]
+}

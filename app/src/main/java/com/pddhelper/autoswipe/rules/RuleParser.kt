@@ -103,14 +103,22 @@ object RuleParser {
         return GlobalPopupsResult(if (r.errors.isEmpty()) popups else emptyList(), r.errors, r.warnings)
     }
 
-    /** 下一轮才实现的字段/动作 → 对应轮次（报错信息里告诉作者）。 */
-    private val UNSUPPORTED_ACTIONS = mapOf(
-        "swipe" to 9, "waitUntil" to 9, "waitCountdown" to 9, "count" to 9, "ifExists" to 9, "repeat" to 9, "finishTask" to 9,
-    )
-    /** 动作修饰字段（与动作类型并列）。`optional` 第 8 轮起支持（只用于 tap），其余第 9 轮。 */
-    private val ACTION_MODIFIERS = mapOf("expect" to 9, "timeoutS" to 9, "onTimeout" to 9)
+    /** 下一轮才实现的字段/动作 → 对应轮次（报错信息里告诉作者）。第 9 轮起全部动作与条件都已支持。 */
+    private val UNSUPPORTED_ACTIONS = emptyMap<String, Int>()
+    /** 动作修饰字段（与动作类型并列）：`optional`（第 8 轮）、`expect` / `timeoutS`（第 9 轮），都只用于 tap。 */
     private const val OPTIONAL = "optional"
-    private val UNSUPPORTED_CONDITIONS = mapOf("counter" to 9, "elapsedS" to 9)
+    private const val EXPECT = "expect"
+    private const val TIMEOUT_S = "timeoutS"
+    private val ACTION_MODIFIERS = setOf(OPTIONAL, EXPECT, TIMEOUT_S)
+    private val UNSUPPORTED_CONDITIONS = emptyMap<String, Int>()
+
+    private val ON_TIMEOUT = mapOf("recover" to OnTimeout.RECOVER, "continue" to OnTimeout.CONTINUE, "finishTask" to OnTimeout.FINISH_TASK)
+
+    /** 任务入口里不能出现的动作：入口只负责"进到任务起点"。 */
+    private val ENTRY_FORBIDDEN = setOf("swipeFeed", "finishTask", "waitCountdown")
+
+    /** 计数器名：与 id 同样的字符集。 */
+    private val COUNTER_PATTERN = ID_PATTERN
 
     private val SELECTOR_FIELDS = setOf(
         "id", "text", "textAny", "textContains", "textRegex", "desc", "descRegex", "cls", "clickable", "editable", "scrollable",
@@ -132,6 +140,11 @@ object RuleParser {
     private class Reader(val ctx: RuleContext) {
         val errors = mutableListOf<RuleIssue>()
         val warnings = mutableListOf<RuleIssue>()
+
+        /** 第 9 轮交叉校验：`count` 产生的计数器、条件/预算引用的计数器、tap.expect 引用的场景（路径 → 名称）。 */
+        private val countersProduced = mutableSetOf<String>()
+        private val counterRefs = mutableListOf<Pair<String, String>>()
+        private val sceneRefs = mutableListOf<Pair<String, String>>()
 
         fun err(path: String, msg: String) { errors += RuleIssue(path, msg) }
 
@@ -169,6 +182,12 @@ object RuleParser {
                 }
                 duplicates(t.scenes).forEach { err("tasks[$i].scenes", "场景重复列出：$it") }
             }
+            for ((path, c) in counterRefs) {
+                if (c !in countersProduced) err(path, "引用了没有任何 count 动作产生的计数器：$c")
+            }
+            for ((path, sc) in sceneRefs) {
+                if (sc !in sceneIds) err(path, "引用了不存在的场景：$sc")
+            }
             val used = tasks.orEmpty().flatMap { it.scenes }.toSet()
             scenes.orEmpty().forEachIndexed { i, s ->
                 if (s.id !in used) warnings += RuleIssue("scenes[$i]", "场景 ${s.id} 没有被任何任务使用")
@@ -177,15 +196,15 @@ object RuleParser {
             if (errors.isNotEmpty() || schema == null || id == null || name == null || version == null ||
                 packages == null || scenes == null || tasks == null
             ) return null
-            if (packages.contains(Rule.WILDCARD) && scenes.any { s -> s.actions.any { it.isClick() } }) {
+            if (packages.contains(Rule.WILDCARD) &&
+                (scenes.any { s -> s.actions.any { it.clicks() } } || tasks.any { t -> t.entry.any { it.clicks() } })
+            ) {
                 err("packages", "通配规则（*）不允许 tap/launch：点击只能针对明确列出的 App")
             }
             if (packages.contains(Rule.WILDCARD) && popups.isNotEmpty()) err("popups", "通配规则（*）不允许弹窗点击")
             if (errors.isNotEmpty()) return null
             return Rule(schema, id, name, version, packages, hint, defaults, tasks, scenes, recovery, popups)
         }
-
-        private fun RuleAction.isClick() = this is RuleAction.Tap || this == RuleAction.Launch
 
         fun globalPopups(e: JsonElement): List<PopupRule> {
             val o = obj(e, "") ?: return emptyList()
@@ -269,29 +288,50 @@ object RuleParser {
 
         private fun task(e: JsonElement, path: String): RuleTask? {
             val o = obj(e, path) ?: return null
-            keys(o, path, setOf("id", "name", "scenes"), unsupported = mapOf("entry" to 9, "budget" to 9))
+            keys(o, path, setOf("id", "name", "scenes", "entry", "budget"))
             val id = idField(o, "id", "$path.id")
             val name = string(o, "name", "$path.name", required = false) ?: id
             val scenes = list(o, "scenes", "$path.scenes", required = true)?.mapIndexedNotNull { i, s ->
                 (s as? JsonPrimitive)?.takeIf { it.isString }?.content ?: run { err("$path.scenes[$i]", "应为场景 id 字符串"); null }
             }
             if (scenes != null && scenes.isEmpty()) err("$path.scenes", "每个任务至少需要一个场景")
-            if (id == null || name == null || scenes == null) return null
-            return RuleTask(id, name, scenes)
+            val before = errors.size
+            val entry = list(o, "entry", "$path.entry", required = false)?.mapIndexedNotNull { i, a -> action(a, "$path.entry[$i]", inEntry = true) }.orEmpty()
+            val budget = o["budget"]?.let { budget(it, "$path.budget") }
+            if (id == null || name == null || scenes == null || errors.size > before) return null
+            return RuleTask(id, name, scenes, entry, budget)
+        }
+
+        private fun budget(e: JsonElement, path: String): TaskBudget? {
+            val o = obj(e, path) ?: return null
+            keys(o, path, setOf("minutes", "counter", "dailyMax"))
+            val minutes = o["minutes"]?.let { range(it, "$path.minutes", 0.5, 24 * 60.0) }?.let { (a, b) -> a..b }
+            val counter = string(o, "counter", "$path.counter", required = false)?.also { counterName(it, "$path.counter") }
+            val max = int(o, "dailyMax", "$path.dailyMax", required = false)?.also { if (it !in 1..10_000) err("$path.dailyMax", "需在 1～10000 之间") }
+            if ((counter == null) != (max == null)) err(path, "counter 与 dailyMax 需要同时给出")
+            if (o["minutes"] == null && counter == null && max == null) err(path, "至少需要 minutes 或 counter + dailyMax")
+            return TaskBudget(minutes, counter, max)
+        }
+
+        /** 计数器名：校验格式并登记引用（交叉校验"有 count 动作产生它"）。 */
+        private fun counterName(n: String, path: String) {
+            if (!COUNTER_PATTERN.matches(n)) err(path, "计数器名只能包含字母、数字、点、下划线、短横线：“$n”")
+            else counterRefs += path to n
         }
 
         private fun scene(e: JsonElement, path: String): Scene? {
             val o = obj(e, path) ?: return null
-            keys(o, path, setOf("id", "priority", "allowLandscape", "match", "actions"))
+            keys(o, path, setOf("id", "priority", "allowLandscape", "match", "actions", "popups"))
             val id = idField(o, "id", "$path.id")
             val priority = int(o, "priority", "$path.priority", required = false) ?: 0
             val landscape = bool(o, "allowLandscape", "$path.allowLandscape")
+            val intercept = bool(o, "popups", "$path.popups") ?: true
             val match = o["match"]?.let { condition(it, "$path.match") }
             val actions = list(o, "actions", "$path.actions", required = true)?.mapIndexedNotNull { i, a -> action(a, "$path.actions[$i]") }
             if (actions != null && actions.isEmpty() && (o["actions"] as? JsonArray)?.isEmpty() == true) err("$path.actions", "至少需要一个动作")
             if (id == null || actions == null) return null
             if (o["match"] != null && match == null) return null
-            return Scene(id, priority, landscape, match, actions)
+            return Scene(id, priority, landscape, match, actions, intercept)
         }
 
         private fun condition(e: JsonElement, path: String): Condition? {
@@ -320,6 +360,22 @@ object RuleParser {
                         s !in ctx.knownSettings -> { err(p, "未知设置：$s（可用：${ctx.knownSettings.joinToString()}）"); null }
                         else -> Condition.Setting(s)
                     }
+                }
+                "counter" -> {
+                    val co = obj(v, p) ?: return null
+                    keys(co, p, setOf("name", "lt", "gte"))
+                    val n = string(co, "name", "$p.name", required = true)?.also { counterName(it, "$p.name") }
+                    val lt = int(co, "lt", "$p.lt", required = false)
+                    val gte = int(co, "gte", "$p.gte", required = false)
+                    if (co["lt"] == null && co["gte"] == null) err(p, "至少需要 lt 或 gte")
+                    if (n == null) null else Condition.Counter(n, lt, gte)
+                }
+                "elapsedS" -> {
+                    val eo = obj(v, p) ?: return null
+                    keys(eo, p, setOf("gte", "lt"))
+                    val gte = number(eo, "gte", "$p.gte", 0.0, 3600.0)
+                    val lt = number(eo, "lt", "$p.lt", 0.0, 3600.0)
+                    if (eo["gte"] == null && eo["lt"] == null) { err(p, "至少需要 gte 或 lt"); null } else Condition.ElapsedS(gte, lt)
                 }
                 in UNSUPPORTED_CONDITIONS -> { err(p, "暂不支持（第 ${UNSUPPORTED_CONDITIONS[k]} 轮实现）"); null }
                 else -> { err(p, "未知条件类型：$k"); null }
@@ -425,13 +481,10 @@ object RuleParser {
             return if (l.any { it == null }) null else l.filterNotNull()
         }
 
-        private fun action(e: JsonElement, path: String): RuleAction? {
+        /** @param inEntry 任务入口里的动作（不能用 swipeFeed / finishTask / waitCountdown）。 */
+        private fun action(e: JsonElement, path: String, inEntry: Boolean = false): RuleAction? {
             val o = obj(e, path) ?: return null
-            for (k in o.keys) {
-                if (k.startsWith("_")) continue
-                ACTION_MODIFIERS[k]?.let { err("$path.$k", "暂不支持（第 $it 轮实现）") }
-            }
-            val names = o.keys.filter { !it.startsWith("_") && it !in ACTION_MODIFIERS && it != OPTIONAL }
+            val names = o.keys.filter { !it.startsWith("_") && it !in ACTION_MODIFIERS }
             if (names.size != 1) {
                 err(path, if (names.isEmpty()) "缺少动作类型" else "一个动作只能有一种类型，发现：${names.joinToString()}")
                 return null
@@ -441,10 +494,14 @@ object RuleParser {
             val p = "$path.$k"
             val optional = bool(o, OPTIONAL, "$path.$OPTIONAL") ?: false
             if (o.containsKey(OPTIONAL) && k != "tap") err("$path.$OPTIONAL", "只有 tap 动作可以是 optional")
-            return when (k) {
+            if (o.containsKey(EXPECT) && k != "tap") err("$path.$EXPECT", "只有 tap 动作可以带 expect")
+            if (o.containsKey(TIMEOUT_S) && !o.containsKey(EXPECT)) err("$path.$TIMEOUT_S", "timeoutS 只能与 expect 一起使用")
+            if (inEntry && k in ENTRY_FORBIDDEN) { err(p, "任务入口里不能用 $k"); return null }
+            val before = errors.size
+            val a: RuleAction? = when (k) {
                 "swipeFeed" -> {
                     val so = obj(v, p) ?: return null
-                    keys(so, p, setOf("profile"), unsupported = mapOf("dwellS" to 9))
+                    keys(so, p, setOf("profile"), unsupported = mapOf("dwellS" to 10))
                     val profile = string(so, "profile", "$p.profile", required = false)
                     if (profile != null) {
                         if (profile.isBlank()) err("$p.profile", "不能为空")
@@ -458,10 +515,95 @@ object RuleParser {
                 "back" -> if (!flag(v, p)) null else RuleAction.Back
                 "home" -> if (!flag(v, p)) null else RuleAction.Home
                 "launch" -> if (!flag(v, p)) null else RuleAction.Launch
-                "tap" -> selector(v, p, SelUse.TAP)?.let { RuleAction.Tap(it, optional) }
+                "finishTask" -> if (!flag(v, p)) null else RuleAction.FinishTask
+                "tap" -> {
+                    val sel = selector(v, p, SelUse.TAP)
+                    val expect = if (o.containsKey(EXPECT)) expect(o, path) else null
+                    sel?.let { RuleAction.Tap(it, optional, expect) }
+                }
+                "swipe" -> {
+                    val so = obj(v, p) ?: return null
+                    keys(so, p, setOf("dir", "distancePct"))
+                    val dir = string(so, "dir", "$p.dir", required = true)?.let { d ->
+                        SwipeDir.entries.firstOrNull { it.name.equals(d, ignoreCase = true) } ?: run { err("$p.dir", "应为 up / down / left / right"); null }
+                    }
+                    val dist = number(so, "distancePct", "$p.distancePct", 5.0, 90.0) ?: 40.0
+                    dir?.let { RuleAction.Swipe(it, dist) }
+                }
+                "waitUntil" -> {
+                    val wo = obj(v, p) ?: return null
+                    keys(wo, p, setOf("cond", "timeoutS", "onTimeout"))
+                    val cond = wo["cond"]?.let { condition(it, "$p.cond") } ?: run { if (wo["cond"] == null) missing("$p.cond"); null }
+                    val timeout = number(wo, "timeoutS", "$p.timeoutS", 1.0, 600.0) ?: run { if (wo["timeoutS"] == null) err("$p.timeoutS", "缺少必填字段（等待必须有超时）"); null }
+                    val on = string(wo, "onTimeout", "$p.onTimeout", required = false)?.let { t ->
+                        ON_TIMEOUT[t] ?: run { err("$p.onTimeout", "应为 ${ON_TIMEOUT.keys.joinToString(" / ")}"); null }
+                    } ?: OnTimeout.RECOVER
+                    if (cond == null || timeout == null) null else RuleAction.WaitUntil(cond, timeout, on)
+                }
+                "waitCountdown" -> {
+                    val wo = obj(v, p) ?: return null
+                    keys(wo, p, setOf("textRegex", "extraS", "maxS"))
+                    val re = regex(wo, "textRegex", "$p.textRegex")
+                    val extra = wo["extraS"]?.let { range(it, "$p.extraS", 0.0, 60.0) }?.let { (a, b) -> a..b } ?: (1.0..3.0)
+                    val max = number(wo, "maxS", "$p.maxS", 1.0, 600.0) ?: run { if (wo["maxS"] == null) err("$p.maxS", "缺少必填字段（等待必须有上限）"); null }
+                    max?.let { RuleAction.WaitCountdown(re, extra, it) }
+                }
+                "count" -> {
+                    val n = (v as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    when {
+                        n == null -> { err(p, "应为计数器名字符串"); null }
+                        !COUNTER_PATTERN.matches(n) -> { err(p, "计数器名只能包含字母、数字、点、下划线、短横线：“$n”"); null }
+                        else -> { countersProduced += n; RuleAction.Count(n) }
+                    }
+                }
+                "ifExists" -> {
+                    val io = obj(v, p) ?: return null
+                    keys(io, p, setOf("cond", "then", "else"))
+                    val cond = io["cond"]?.let { condition(it, "$p.cond") } ?: run { if (io["cond"] == null) missing("$p.cond"); null }
+                    val then = list(io, "then", "$p.then", required = true)?.mapIndexedNotNull { i, a -> action(a, "$p.then[$i]", inEntry) }
+                    val otherwise = list(io, "else", "$p.else", required = false)?.mapIndexedNotNull { i, a -> action(a, "$p.else[$i]", inEntry) }.orEmpty()
+                    if (then != null && then.isEmpty() && otherwise.isEmpty() && (io["then"] as? JsonArray)?.isEmpty() == true) err("$p.then", "至少需要一个动作")
+                    if (cond == null || then == null) null else RuleAction.IfExists(cond, then, otherwise)
+                }
+                "repeat" -> {
+                    val ro = obj(v, p) ?: return null
+                    keys(ro, p, setOf("times", "until", "do"))
+                    val times = int(ro, "times", "$p.times", required = false)?.also {
+                        if (it !in 1..RuleAction.Repeat.MAX) err("$p.times", "需在 1～${RuleAction.Repeat.MAX} 之间")
+                    }
+                    val until = ro["until"]?.let { condition(it, "$p.until") }
+                    if ((ro["times"] == null) == (ro["until"] == null)) err(p, "times 与 until 必须二选一（内部最多 ${RuleAction.Repeat.MAX} 次）")
+                    val body = list(ro, "do", "$p.do", required = true)?.mapIndexedNotNull { i, a -> action(a, "$p.do[$i]", inEntry) }
+                    if (body != null && body.isEmpty() && (ro["do"] as? JsonArray)?.isEmpty() == true) err("$p.do", "至少需要一个动作")
+                    if (body == null) null else RuleAction.Repeat(times, until, body)
+                }
                 in UNSUPPORTED_ACTIONS -> { err(p, "暂不支持（第 ${UNSUPPORTED_ACTIONS[k]} 轮实现）"); null }
                 else -> { err(p, "未知动作：$k"); null }
             }
+            return if (errors.size > before) null else a
+        }
+
+        /** tap 的 `expect`（场景 id 或数组）+ `timeoutS`（默认 8 s）。 */
+        private fun expect(o: JsonObject, path: String): TapExpect? {
+            val v = o.getValue(EXPECT)
+            val ids = when (v) {
+                is JsonPrimitive -> if (v.isString) listOf(v.content) else null
+                is JsonArray -> v.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.takeIf { l -> l.isNotEmpty() && l.none { it == null } }?.filterNotNull()
+                else -> null
+            }
+            if (ids == null) { err("$path.$EXPECT", "应为场景 id 或非空的场景 id 数组"); return null }
+            ids.forEachIndexed { i, id -> sceneRefs += "$path.$EXPECT[$i]" to id }
+            val timeout = number(o, TIMEOUT_S, "$path.$TIMEOUT_S", 1.0, 120.0) ?: 8.0
+            return TapExpect(ids, timeout)
+        }
+
+        /** 单个数值字段，需在 [lo]～[hi] 之间。 */
+        private fun number(o: JsonObject, key: String, path: String, lo: Double, hi: Double): Double? {
+            val v = o[key] ?: return null
+            val d = (v as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
+            if (d == null) { err(path, "应为数值"); return null }
+            if (d < lo || d > hi) { err(path, "需在 ${fmt(lo)}～${fmt(hi)} 之间"); return null }
+            return d
         }
 
         /** 无参数动作：`true` 或 `{}`。 */

@@ -37,8 +37,14 @@ enum class ActionOutcome {
     /** 状态已是停止/空闲/异常。 */
     TERMINATED,
 
-    /** 找不到 tap 的目标（第 8 轮）：本序列到此为止，引擎空转一个间隔后重新看屏幕（第 9 轮交给 expect/恢复阶梯）。 */
+    /** 找不到 tap 的目标（第 8 轮）：本序列到此为止，引擎空转一个间隔后重新看屏幕（第 9 轮：持续找不到交给恢复阶梯）。 */
     NOT_FOUND,
+
+    /** 第 9 轮：动作没有达到效果（tap.expect 落空、waitUntil 超时）：交给恢复阶梯（L1 返回）。 */
+    RECOVER,
+
+    /** 第 9 轮：`finishTask`（或 waitUntil 超时选择结束任务）：结束当前任务。 */
+    FINISH_TASK,
 }
 
 /**
