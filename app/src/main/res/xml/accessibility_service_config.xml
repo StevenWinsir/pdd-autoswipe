@@ -5,11 +5,12 @@
   第 4 轮：收窄为必要事件——窗口状态变化（前台确认）、滚动（用户手动滑动检测）、触摸交互开始（用户触摸检测）；
   不再订阅 windowContentChanged（页面识别改为滑动前/低频主动采样，不靠内容事件风暴）。
   v1.1：移除包名限定，支持任意视频 App（抖音、快手、B站、小红书、视频号……）。仍只订阅上述三类事件，且只读取事件包名，不读取其他 App 的内容。
+  第 7 轮：加 flagReportViewIds，让节点带上控件资源名（规则选择器的 id 字段；不加时 viewId 永远为空）。事件订阅不变。
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeViewScrolled|typeTouchInteractionStart"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_service_description"

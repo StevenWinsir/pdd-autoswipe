@@ -25,6 +25,7 @@ class SwipeAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         lastEventPackage = null
+        lastEventClass = null
         RunStateHub.dispatch(RunEvent.AccessibilityConnected)
         // 第 6 轮：若上一次运行没有正常结束（断开/进程被杀），提醒"已重连但不会自动继续"；状态已回到空闲
         RunGuardian.onAccessibilityConnected(this)
@@ -32,15 +33,20 @@ class SwipeAccessibilityService : AccessibilityService() {
 
     /**
      * 第 4 轮：只做两件事，都不读取、不记录页面内容：
-     * 1) 记下最近一次窗口状态事件的包名（前台双重确认的一半）；
+     * 1) 记下最近一次窗口状态事件的包名（前台双重确认的一半）与类名（第 7 轮：常是 Activity 名，规则的 `activity` 条件用）；
      * 2) 判断是否为"用户自己的操作"（触摸开始 / 拼多多内的滚动，且不是自己手势造成的）并通知守卫。
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val config = SchedulerController.guardConfig
         when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
-                event.packageName?.toString()?.let { lastEventPackage = it }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                val pkg = event.packageName?.toString()
+                if (pkg != null) {
+                    lastEventPackage = pkg
+                    lastEventClass = event.className?.toString()
+                }
+            }
             AccessibilityEvent.TYPE_TOUCH_INTERACTION_START ->
                 if (isUserEvent(InterventionFilter.EventKind.TOUCH_START, config)) SchedulerController.onUserIntervention()
             // “忽略页面类型”时不再用拼多多内的滚动事件推断用户操作（其他 App 一律不用滚动推断，只认真实触摸）：直播间弹幕、轮播、自动播放等
@@ -84,9 +90,17 @@ class SwipeAccessibilityService : AccessibilityService() {
         var instance: SwipeAccessibilityService? = null
             private set
 
-        /** 最近一次窗口状态事件的包名（只会是拼多多或本 App，见包名过滤）；服务重连后清空。 */
+        /** 最近一次窗口状态事件的包名；服务重连后清空。 */
         @Volatile
         var lastEventPackage: String? = null
+            internal set
+
+        /**
+         * 与 [lastEventPackage] 同一事件的类名（第 7 轮）：Activity 切换时就是 Activity 类名（如激励广告 SDK 的播放页），
+         * 弹出对话框时可能是 Dialog/View 类名。服务重连后清空。
+         */
+        @Volatile
+        var lastEventClass: String? = null
             internal set
     }
 }

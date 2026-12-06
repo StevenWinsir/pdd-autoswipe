@@ -2,38 +2,67 @@ package com.pddhelper.autoswipe.service.accessibility
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import com.pddhelper.autoswipe.automation.perception.CaptureLimits
+import com.pddhelper.autoswipe.automation.perception.UiNode
 import com.pddhelper.autoswipe.guard.NodeLite
 
-/** 把无障碍节点树转成纯数据。守卫（运行时）与页面校准共用同一套限深限量，保证"学到的"与"运行时看到的"一致。 */
+/**
+ * 把无障碍节点树转成纯数据。守卫（运行时）、页面校准与规则引擎的快照共用同一套遍历：
+ * 第 7 轮起统一输出 [UiNode]（含 viewId、可见标记、路径，文字上限 120），v1 的 [NodeLite] 由 [UiNode.toLite] 转换得到，
+ * 并沿用 v1 的 14 层 / 600 个节点限量，保证"学到的"与"运行时看到的"一致。
+ */
 object NodeCapture {
     const val MAX_DEPTH = 14
     const val MAX_NODES = 600
-    private const val MAX_TEXT = 40
 
-    /** 只收可见节点；深度与总数设上限，超限的子树丢弃。 */
-    fun toLite(node: AccessibilityNodeInfo, depth: Int = 0, count: IntArray = IntArray(1)): NodeLite {
-        count[0]++
+    /** 一次遍历的计数（节点数、是否因限量被截断）。 */
+    class Counter {
+        var count = 0
+        var truncated = false
+    }
+
+    /** v1 兼容：守卫与页面校准用。等价于按 [CaptureLimits.LEGACY] 采集后转换。 */
+    fun toLite(node: AccessibilityNodeInfo): NodeLite = toUiNode(node, CaptureLimits.LEGACY).toLite()
+
+    /**
+     * 只收可见节点；深度与总数设上限，超限的子树丢弃（[Counter.truncated] 置位）。
+     * 遍历顺序与计数方式和 v1 `toLite` 完全相同。
+     */
+    fun toUiNode(
+        node: AccessibilityNodeInfo,
+        limits: CaptureLimits,
+        counter: Counter = Counter(),
+        depth: Int = 0,
+        path: String = "0",
+    ): UiNode {
+        counter.count++
         val r = Rect().also { node.getBoundsInScreen(it) }
-        val kids = ArrayList<NodeLite>()
-        if (depth < MAX_DEPTH) {
-            for (i in 0 until node.childCount) {
-                if (count[0] >= MAX_NODES) break
+        val kids = ArrayList<UiNode>()
+        val n = node.childCount
+        if (depth < limits.maxDepth) {
+            for (i in 0 until n) {
+                if (counter.count >= limits.maxNodes) { counter.truncated = true; break }
                 val c = node.getChild(i) ?: continue
                 try {
-                    if (c.isVisibleToUser) kids += toLite(c, depth + 1, count)
+                    if (c.isVisibleToUser) kids += toUiNode(c, limits, counter, depth + 1, "$path/$i")
                 } finally {
                     recycleCompat(c)
                 }
             }
+        } else if (n > 0) {
+            counter.truncated = true
         }
-        return NodeLite(
+        return UiNode(
             className = node.className?.toString(),
-            text = node.text?.toString()?.take(MAX_TEXT),
-            desc = node.contentDescription?.toString()?.take(MAX_TEXT),
+            viewId = node.viewIdResourceName,
+            text = node.text?.toString()?.take(limits.maxText),
+            desc = node.contentDescription?.toString()?.take(limits.maxText),
             left = r.left, top = r.top, right = r.right, bottom = r.bottom,
+            clickable = node.isClickable,
             scrollable = node.isScrollable,
             editable = node.isEditable,
-            clickable = node.isClickable,
+            visible = node.isVisibleToUser,
+            path = path,
             children = kids,
         )
     }

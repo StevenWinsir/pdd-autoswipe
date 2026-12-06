@@ -7,7 +7,7 @@ plugins {
 
 // 版本号规范：主.次.补丁；versionCode = 主*10000 + 次*100 + 补丁（1.0.0 → 10000），只增不减。
 val verMajor = 1
-val verMinor = 1
+val verMinor = 2
 val verPatch = 0
 
 // 正式签名：从环境变量（CI）或根目录 keystore.properties（本地，已 .gitignore）读取。
@@ -96,6 +96,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // DataStore：第 1 轮暂不使用，第 2/5 轮保存参数时再接入
     implementation("androidx.datastore:datastore-preferences:1.2.1")
+    // 第 7 轮：规则文件解析。只用 JsonElement 树（手工遍历、带字段路径的校验），不用序列化编译器插件与反射，R8 无需额外规则
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")

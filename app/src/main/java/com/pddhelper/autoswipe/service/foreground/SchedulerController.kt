@@ -3,6 +3,19 @@ package com.pddhelper.autoswipe.service.foreground
 import android.os.SystemClock
 import android.util.Log
 import com.pddhelper.autoswipe.PddApp
+import com.pddhelper.autoswipe.automation.action.ActionExecutor
+import com.pddhelper.autoswipe.automation.action.SwipeFeed
+import com.pddhelper.autoswipe.automation.perception.ScreenSnapshot
+import com.pddhelper.autoswipe.automation.perception.SnapshotProvider
+import com.pddhelper.autoswipe.automation.runner.AppRunner
+import com.pddhelper.autoswipe.automation.runner.RunBudget
+import com.pddhelper.autoswipe.automation.runner.RunContext
+import com.pddhelper.autoswipe.automation.scene.MatchEnv
+import com.pddhelper.autoswipe.automation.selector.BuiltinPresets
+import com.pddhelper.autoswipe.guard.GuardEvaluator
+import com.pddhelper.autoswipe.rules.RuleContext
+import com.pddhelper.autoswipe.rules.RuleRepository
+import com.pddhelper.autoswipe.rules.RuleSet
 import com.pddhelper.autoswipe.data.AppData
 import com.pddhelper.autoswipe.data.DebugLog
 import com.pddhelper.autoswipe.data.StartGate
@@ -14,7 +27,7 @@ import com.pddhelper.autoswipe.engine.gesture.GestureParams
 import com.pddhelper.autoswipe.engine.gesture.GestureParamsValidator
 import com.pddhelper.autoswipe.engine.random.RandomSource
 import com.pddhelper.autoswipe.engine.scheduler.MonotonicClock
-import com.pddhelper.autoswipe.engine.scheduler.Scheduler
+import com.pddhelper.autoswipe.engine.scheduler.SchedulerLog
 import com.pddhelper.autoswipe.engine.scheduler.SchedulerParams
 import com.pddhelper.autoswipe.engine.scheduler.SchedulerParamsValidator
 import com.pddhelper.autoswipe.engine.scheduler.SchedulerStats
@@ -26,7 +39,8 @@ import com.pddhelper.autoswipe.guard.GuardEnvironment
 import com.pddhelper.autoswipe.guard.GuardSnapshot
 import com.pddhelper.autoswipe.overlay.OverlayZones
 import com.pddhelper.autoswipe.service.accessibility.AccessibilityGuardEnvironment
-import com.pddhelper.autoswipe.service.accessibility.AccessibilitySwipeActuator
+import com.pddhelper.autoswipe.service.accessibility.AccessibilityActuator
+import com.pddhelper.autoswipe.service.accessibility.AccessibilitySnapshotProvider
 import com.pddhelper.autoswipe.service.accessibility.SwipeAccessibilityService
 import com.pddhelper.autoswipe.service.accessibility.VibrateAlert
 import com.pddhelper.autoswipe.monitor.RunGuardian
@@ -54,9 +68,12 @@ import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
 /**
- * 进程级调度控制器：把状态机、调度器、真实执行器接起来，供主界面（第 3 轮临时按钮）
- * 和之后的悬浮窗/通知（第 5 轮）调用。入口只发"意图"事件，状态仍由状态机裁决。
+ * 进程级运行控制器：把状态机、规则引擎（第 7 轮起为 [AppRunner] + 内置规则）、真实执行器接起来，
+ * 供主界面、悬浮窗、通知调用。入口只发"意图"事件，状态仍由状态机裁决。
  * 生命周期独立于界面：Activity 关闭不影响运行。
+ *
+ * 第 7 轮：上滑不再由 `Scheduler` 直接驱动，而是由内置规则 `builtin.any_video` / `builtin.pdd_video`
+ * 的 `swipeFeed` 动作驱动（同一套停留/偶发行为/会话休息实现，行为与 v1.1.0 一致）。
  */
 object SchedulerController {
     private const val TAG = "PddScheduler"
@@ -95,6 +112,30 @@ object SchedulerController {
     private val _gestureIssue = MutableStateFlow<String?>(null)
     /** 最近一次手势失败/降级的具体原因；成功滑动后清空。用于"无法执行手势"暂停时告诉用户为什么。 */
     val gestureIssue: StateFlow<String?> = _gestureIssue.asStateFlow()
+
+    private val _runContext = MutableStateFlow(RunContext())
+    /** 当前规则 · 任务 · 场景（交接书 2.13；第 9 轮起显示在悬浮窗/通知）。 */
+    val runContext: StateFlow<RunContext> = _runContext.asStateFlow()
+
+    /** 已加载的内置规则（首次开始时从 assets 读取并校验；失败则不能开始）。 */
+    @Volatile
+    private var builtinRules: RuleSet? = null
+
+    private fun loadRules(): Pair<RuleSet?, String?> {
+        builtinRules?.let { return it to null }
+        val set = try {
+            RuleRepository.loadBuiltin(PddApp.instance, RuleContext(knownProfiles = AppData.profiles.value.all.map { it.name }.toSet()))
+        } catch (e: java.io.IOException) {
+            return null to "内置规则读取失败：${e.message}"
+        }
+        if (set.failures.isNotEmpty()) {
+            val (file, errs) = set.failures.entries.first()
+            return null to "内置规则 $file 校验失败：${errs.first()}"
+        }
+        if (set.byId(RuleRepository.ANY_VIDEO) == null) return null to "缺少内置规则 ${RuleRepository.ANY_VIDEO}"
+        builtinRules = set
+        return set to null
+    }
 
     @Volatile
     var runStartedAtMs: Long? = null
@@ -136,6 +177,8 @@ object SchedulerController {
         val errors = SchedulerParamsValidator.validate(params) + GestureParamsValidator.validate(gestureParams)
         if (errors.isNotEmpty()) return errors.first().message
         if (job?.isActive == true) return "已在运行"
+        val (rules, ruleError) = loadRules()
+        if (rules == null) return ruleError
         if (RunStateHub.state.value == RunState.Stopped) RunStateHub.dispatch(RunEvent.Reset)
         if (!RunStateHub.dispatch(RunEvent.Start)) return "当前状态不能开始：${RunStateHub.state.value}"
 
@@ -152,6 +195,8 @@ object SchedulerController {
         DebugLog.write("[RUN $tag] START profile=$profileName")
         val seed = params.debugSeed
         val random = if (seed != null) RandomSource.withSeed(seed) else RandomSource.create()
+        // 引擎自身（空转间隔、wait 动作）的随机流与上滑节奏分开：空转多少次都不影响固定种子下的上滑序列
+        val engineRandom = if (seed != null) RandomSource.withSeed(seed xor ENGINE_SEED_SALT) else RandomSource.create()
         // 悬浮窗所在区域是手势禁区：生成的路径不会经过悬浮球（2.5）
         val planner = SwipePlanner(GestureGenerator(random), gestureParams, params.shortSwipeDistance, OverlayZones)
         val svc = SwipeAccessibilityService.instance
@@ -167,32 +212,59 @@ object SchedulerController {
         this.guard = guard
         // 日志带方案名：运行中切换方案后，从日志可确认新参数何时生效
         val name = { _profileName.value }
-        val scheduler = Scheduler(
-            params = params,
-            random = random,
-            clock = clock,
-            actuator = AccessibilitySwipeActuator(
-                planner, gate = guard::preSwipeCheck,
-                planLog = { DebugLog.write("[RUN $tag] $it") },
-                onIssue = {
-                    _gestureIssue.value = it
-                    Log.w(TAG, "gesture issue: $it")
-                    DebugLog.write("[RUN $tag] gesture issue: $it")
-                },
-                onOk = { if (_gestureIssue.value != null) _gestureIssue.value = null },
-            ),
-            state = RunStateHub.state,
-            dispatch = RunStateHub::dispatch,
-            log = {
-                Log.d(TAG, "[${name()}] $it")
-                DebugLog.write("[RUN $tag][${name()}] $it")
+        val log = SchedulerLog {
+            Log.d(TAG, "[${name()}] $it")
+            DebugLog.write("[RUN $tag][${name()}] $it")
+        }
+        val actuator = AccessibilityActuator(
+            planner, gate = guard::preSwipeCheck,
+            planLog = { DebugLog.write("[RUN $tag] $it") },
+            onIssue = {
+                _gestureIssue.value = it
+                Log.w(TAG, "gesture issue: $it")
+                DebugLog.write("[RUN $tag] gesture issue: $it")
             },
+            onOk = { if (_gestureIssue.value != null) _gestureIssue.value = null },
         )
+        val stats = MutableStateFlow(SchedulerStats())
+        val feed = SwipeFeed(params, random, actuator, RunStateHub.state, RunStateHub::dispatch, stats, log)
+        // 规则里点名的方案（第 7 轮内置规则都用"当前方案"）：每个方案一个实例，停留历史跨轮保留
+        val namedFeeds = HashMap<String, SwipeFeed>()
+        val feeds: (String?) -> SwipeFeed = { profile ->
+            val p = profile?.let { n -> AppData.profiles.value.all.firstOrNull { it.name == n } }
+            if (p == null || p.name == _profileName.value) feed
+            else synchronized(namedFeeds) {
+                namedFeeds.getOrPut(p.name) { SwipeFeed(effectiveScheduler(p), random, actuator, RunStateHub.state, RunStateHub::dispatch, stats, log) }
+            }
+        }
+        val budget = RunBudget({ feed.params }, random, clock, RunStateHub.state, RunStateHub::dispatch, stats, log)
+        val pddPreset = BuiltinPresets.pddVideo { guardConfig.pageRules.copy(learned = AppData.settings.value.learnedRule) }
+        val runner = AppRunner(
+            rules = rules,
+            snapshots = SnapshotProvider {
+                SwipeAccessibilityService.instance?.let { AccessibilitySnapshotProvider(it).capture() } ?: ScreenSnapshot(foregroundPackage = null)
+            },
+            eligibleForWildcard = { GuardEvaluator.isVideoApp(it.foregroundPackage, it.foregroundIsHome, guardConfig) },
+            env = { rule ->
+                MatchEnv(
+                    setting = { it == RuleContext.SETTING_IGNORE_PAGE_TYPE && AppData.settings.value.ignorePageType },
+                    presets = pddPreset,
+                    limits = rule.defaults.capture,
+                )
+            },
+            executor = ActionExecutor(feeds, actuator, engineRandom, RunStateHub.state, RunStateHub::dispatch, log),
+            budget = budget,
+            tickRandom = engineRandom,
+            clock = clock,
+            log = log,
+        )
+        DebugLog.write("[RUN $tag] engine rules=" + rules.rules.joinToString(",") { "${it.id}@${it.version}" })
         _stats.value = SchedulerStats()
         runStartedAtMs = clock.nowMs()
         job = scope.launch {
-            val forward = launch { scheduler.stats.collect { _stats.value = it } }
-            val countdown = launch { scheduler.nextSwipeAtMs.collect { _nextSwipeAtMs.value = it } }
+            val forward = launch { stats.collect { _stats.value = it } }
+            val countdown = launch { budget.nextSwipeAtMs.collect { _nextSwipeAtMs.value = it } }
+            val context = launch { runner.context.collect { _runContext.value = it } }
             val guardJob = launch { guard.run() }
             val timer = launch { runStopTimer(stopSchedule) }
             // 统计：状态变化累计暂停次数/原因；每 30 秒落盘一次，进程被杀也留有记录（重启后记为"被系统终止"）
@@ -203,7 +275,7 @@ object SchedulerController {
                     }
                 }
                 while (true) {
-                    SessionRepository.upsert(tracker.snapshot(scheduler.stats.value, System.currentTimeMillis(), EndCause.RUNNING))
+                    SessionRepository.upsert(tracker.snapshot(stats.value, System.currentTimeMillis(), EndCause.RUNNING))
                     delay(30_000)
                 }
             }
@@ -214,22 +286,23 @@ object SchedulerController {
                     .collect { p ->
                         if (ProfileValidator.validate(p).isNotEmpty()) return@collect
                         planner.update(p.gesture, p.scheduler.shortSwipeDistance)
-                        scheduler.updateParams(effectiveScheduler(p))
+                        feed.updateParams(effectiveScheduler(p))
                         _profileName.value = p.name
                         Log.d(TAG, "profile switched -> ${p.name}; applies from the next swipe")
                     }
             }
             try {
-                scheduler.run()
+                runner.run()
             } finally {
-                guardJob.cancel(); timer.cancel(); switcher.cancel(); countdown.cancel(); recorder.cancel()
+                guardJob.cancel(); timer.cancel(); switcher.cancel(); countdown.cancel(); recorder.cancel(); context.cancel()
                 if (this@SchedulerController.guard === guard) this@SchedulerController.guard = null
                 forward.cancel()
-                _stats.value = scheduler.stats.value
+                _stats.value = stats.value
                 _nextSwipeAtMs.value = null
+                _runContext.value = RunContext()
                 // 没有人标记原因而状态已是"已停止" = 调度器自己到了总运行上限
                 if (RunStateHub.state.value == RunState.Stopped && _stopCause.value == null) _stopCause.value = StopCause.LIMIT
-                finishRecord(tracker, tag, scheduler.stats.value, appCtx)
+                finishRecord(tracker, tag, stats.value, appCtx)
             }
         }
         return null
@@ -288,6 +361,7 @@ object SchedulerController {
     fun onUserIntervention() { guard?.onUserIntervention() }
 
     private const val FIXED_SEED = 20260101L
+    private const val ENGINE_SEED_SALT = 0x5EEDL
 
     fun pause() { RunStateHub.dispatch(RunEvent.ManualPause) }
     fun resume() { RunStateHub.dispatch(RunEvent.ManualResume) }

@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "foregroundPackage": "com.xunmeng.pinduoduo",
+  "activity": "com.xunmeng.pinduoduo.activity.NewPageActivity",
+  "screen": [1080, 2400],
+  "windows": [
+    {
+      "id": 12, "type": 1, "layer": 3, "pkg": "com.xunmeng.pinduoduo", "active": true, "bounds": [0, 0, 1080, 2400],
+      "root": {
+        "cls": "android.widget.FrameLayout", "bounds": [0, 0, 1080, 2400],
+        "children": [
+          { "cls": "androidx.viewpager2.widget.ViewPager2", "id": "com.xunmeng.pinduoduo:id/vp_feed", "bounds": [0, 0, 1080, 2300], "flags": "S",
+            "children": [ { "cls": "android.view.TextureView", "bounds": [0, 300, 1080, 1900] } ] },
+          { "cls": "android.widget.LinearLayout", "desc": "点赞", "bounds": [960, 1200, 1060, 1300], "flags": "C" },
+          { "cls": "android.widget.LinearLayout", "desc": "评论", "bounds": [960, 1400, 1060, 1500], "flags": "C" },
+          { "cls": "android.widget.LinearLayout", "desc": "分享", "bounds": [960, 1600, 1060, 1700], "flags": "C" },
+          { "cls": "android.widget.TextView", "text": "示例视频标题", "bounds": [40, 2000, 800, 2060] }
+        ]
+      }
+    },
+    { "id": 2, "type": 3, "layer": 9, "pkg": "com.android.systemui", "active": false, "bounds": [0, 0, 1080, 80] }
+  ]
+}

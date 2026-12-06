@@ -1,0 +1,34 @@
+{
+  "_comment": "v1.1 拼多多行为。第 7 轮：页面类型（直播间/商品/支付/弹窗/未识别）的暂停仍由全局守卫按“忽略页面类型”开关裁决，与 v1 完全一致；第 9 轮移交场景识别。采集限量沿用 v1 的 14 层 / 600 个节点，保证页面校准学到的特征与运行时一致。",
+  "schema": 1,
+  "id": "builtin.pdd_video",
+  "name": "拼多多视频",
+  "version": "1.2.0",
+  "packages": ["com.xunmeng.pinduoduo"],
+  "defaults": { "capture": { "maxDepth": 14, "maxNodes": 600 } },
+  "tasks": [
+    { "id": "feed", "name": "刷视频", "scenes": ["any_page", "video_feed", "other_page"] }
+  ],
+  "scenes": [
+    {
+      "id": "any_page",
+      "_comment": "用户开启“忽略页面类型”：一律上滑，且不遍历节点树（省电，与 v1.0.7 一致）。",
+      "priority": 20,
+      "match": { "setting": "ignorePageType" },
+      "actions": [ { "swipeFeed": {} } ]
+    },
+    {
+      "id": "video_feed",
+      "_comment": "视频页：页面校准学到的规则；没校准时用内置打分（v1 PageClassifier）。",
+      "priority": 10,
+      "match": { "exists": { "preset": "learned:pdd_video" } },
+      "actions": [ { "swipeFeed": {} } ]
+    },
+    {
+      "id": "other_page",
+      "_comment": "其他页面：照常进入停留，滑动前由守卫最终确认（v1 的 preSwipeCheck），不是视频页就自动暂停。",
+      "priority": 0,
+      "actions": [ { "swipeFeed": {} } ]
+    }
+  ]
+}
