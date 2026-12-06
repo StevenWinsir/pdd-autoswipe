@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 悬浮窗控制面板 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -11,6 +12,10 @@
     <!-- 页面类自动暂停时震动提醒（普通权限，安装即授予，与网络无关） -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 注意：按项目边界，不申请任何网络权限（INTERNET / ACCESS_NETWORK_STATE 等） -->
+    <!-- 第 12 轮：离线 OCR（ML Kit 内置模型）的传递依赖 datatransport（遥测上报）会合并进这两项权限，这里显式去掉。
+         去掉后遥测任务排不上、也发不出去（库内部捕获异常，不影响识别）；CI 会检查最终 APK 里没有任何网络权限。 -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <!-- 包可见性：识别“桌面/启动器”是否在前台；第 8 轮：拉起规则里的目标 App（启动器意图）。不读取其他应用的任何内容 -->
     <queries>

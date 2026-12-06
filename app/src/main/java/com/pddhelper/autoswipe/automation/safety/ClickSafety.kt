@@ -5,11 +5,13 @@ import com.pddhelper.autoswipe.automation.perception.NodeIndex
 import com.pddhelper.autoswipe.automation.perception.ScreenSnapshot
 import com.pddhelper.autoswipe.automation.perception.UiWindow
 import com.pddhelper.autoswipe.automation.popup.Bounds
+import com.pddhelper.autoswipe.automation.selector.SelectorEvaluator
 import com.pddhelper.autoswipe.automation.selector.TapTarget
 import com.pddhelper.autoswipe.engine.scheduler.MonotonicClock
 import com.pddhelper.autoswipe.rules.Rule
 import com.pddhelper.autoswipe.rules.RuleParser
 import com.pddhelper.autoswipe.state.AutoPauseReason
+import com.pddhelper.autoswipe.vision.OcrLine
 
 /**
  * 只有 [ClickSafety] 可以签发 [ApprovedTap]。执行器（`Actuator.tap`）只接受 [ApprovedTap]，
@@ -45,6 +47,7 @@ class ApprovedTap @ClickSafetyInternal constructor(
  *   即可点击节点的父节点下、不可点击的兄弟节点里的文字。任务列表里“下载App领金币 [去完成]”的说明文字和按钮是兄弟，
  *   只看按钮会漏掉。关闭类按钮（“以后再说/关闭/取消/跳过/×”及无文字图标）不看这一行：它们的作用与说明无关，
  *   而升级/广告弹窗的说明里常有“下载/安装”字样，看了就永远关不掉弹窗。
+ * 第 12 轮：视觉目标（[TapTarget.Visual]，OCR 文字框或"×"模板命中）走 [checkVisual]，检查同样严格，见该函数。
  * 任何一项不通过都返回 [Verdict.Blocked]：调用方不点、记日志、自动暂停（[AutoPauseReason.SAFETY_BLOCKED] /
  * [AutoPauseReason.CLICK_RATE]），并把被拦截的文字显示给用户。
  *
@@ -67,7 +70,6 @@ class ClickSafety(
     private val recent = ArrayDeque<Long>()
 
     /** 检查一次点击。通过时同时计入频率（被系统拒绝的点击也算，宁可少点）。 */
-    @OptIn(ClickSafetyInternal::class)
     @Synchronized
     fun check(target: TapTarget, snapshot: ScreenSnapshot, rule: Rule, limits: CaptureLimits = rule.defaults.capture): Verdict {
         packageIssue(snapshot, rule)?.let { return Verdict.Blocked(AutoPauseReason.SAFETY_BLOCKED, it) }
@@ -76,6 +78,7 @@ class ClickSafety(
             is TapTarget.Node -> target.entry
             is TapTarget.Point -> index.deepestAt(target.x, target.y)
                 ?: return Verdict.Blocked(AutoPauseReason.SAFETY_BLOCKED, "已拦截：坐标处没有控件，无法做安全检查", "no node at point")
+            is TapTarget.Visual -> return checkVisual(target, snapshot, index, limits)
         }
         val fg = snapshot.foregroundPackage
         val w = entry.window
@@ -91,12 +94,7 @@ class ClickSafety(
                 "word=$word at=${hit.node.path} target=${describe(entry, target)}",
             )
         }
-        val now = clock.nowMs()
-        while (recent.isNotEmpty() && now - recent.first() >= RATE_WINDOW_MS) recent.removeFirst()
-        if (recent.size >= RATE_MAX) {
-            return Verdict.Blocked(AutoPauseReason.CLICK_RATE, "已拦截：${RATE_WINDOW_MS / 1000} 秒内点击超过 $RATE_MAX 次，规则可能写错", "rate>${RATE_MAX}/${RATE_WINDOW_MS}ms")
-        }
-        recent.addLast(now)
+        rateIssue()?.let { return it }
 
         val area = when (target) {
             is TapTarget.Point -> {
@@ -104,19 +102,117 @@ class ClickSafety(
                 Bounds((target.x - r).toInt(), (target.y - r).toInt(), (target.x + r).toInt() + 1, (target.y + r).toInt() + 1)
             }
             is TapTarget.Node -> centerArea(Bounds.of(entry))
+            is TapTarget.Visual -> error("unreachable")
         }
         val nodeClick = target is TapTarget.Node
-        return Verdict.Approved(
-            ApprovedTap(
-                windowId = w.id,
-                nodePath = if (nodeClick) click.node.path else null,
-                nodeClass = click.node.className,
-                nodeBounds = if (nodeClick) Bounds.of(click) else null,
-                area = area,
-                label = describe(entry, target),
-            ),
+        return approve(
+            windowId = w.id,
+            nodePath = if (nodeClick) click.node.path else null,
+            nodeClass = click.node.className,
+            nodeBounds = if (nodeClick) Bounds.of(click) else null,
+            area = area,
+            label = describe(entry, target),
         )
     }
+
+    /** 唯一签发点击许可的地方（节点与视觉两条路径都经过这里；单测扫描源码确认只有这一处）。 */
+    @OptIn(ClickSafetyInternal::class)
+    private fun approve(windowId: Int, nodePath: String?, nodeClass: String?, nodeBounds: Bounds?, area: Bounds, label: String) =
+        Verdict.Approved(ApprovedTap(windowId, nodePath, nodeClass, nodeBounds, area, label))
+
+    /** 频率上限：通过时计入。 */
+    private fun rateIssue(): Verdict.Blocked? {
+        val now = clock.nowMs()
+        while (recent.isNotEmpty() && now - recent.first() >= RATE_WINDOW_MS) recent.removeFirst()
+        if (recent.size >= RATE_MAX) {
+            return Verdict.Blocked(AutoPauseReason.CLICK_RATE, "已拦截：${RATE_WINDOW_MS / 1000} 秒内点击超过 $RATE_MAX 次，规则可能写错", "rate>${RATE_MAX}/${RATE_WINDOW_MS}ms")
+        }
+        recent.addLast(now)
+        return null
+    }
+
+    /**
+     * 视觉目标（第 12 轮，2.12"OCR 结果同样经过安全闸门"）。截图上没有"控件"，所以检查比节点更保守：
+     * 1. 前台包名（同节点）；
+     * 2. 目标中心点处**最上层**的窗口必须是前台 App 的应用窗口（不点系统弹窗、输入法、别的 App 的悬浮层；
+     *    取不到窗口信息就不点）；
+     * 3. 禁点词：OCR 命中的**整行**文字（不只是匹配到的几个字）；与目标框相交的 OCR 行；
+     *    与目标框相交的所有节点自身的文字/描述；中心点处最深节点的可点击祖先（有、且不是整页容器时）的整棵子树；
+     * 4. 目标不是关闭类（"×"模板、"以后再说/关闭/跳过…"）时更严：目标框四周各放大一半范围内的 OCR 行，
+     *    以及与目标同一水平带上的其他 OCR 行——同节点版"任务列表的说明文字与按钮是兄弟"。关闭类按钮不看邻居：
+     *    升级弹窗里"以后再说"旁边就是"立即下载"，看了就永远关不掉弹窗（与节点版 [isDismiss] 同理）；
+     * 5. 频率上限（同节点）。
+     * 安全检查需要的 OCR 若还没做（"×"模板命中时），这里会做一次；OCR 不可用时只做节点部分的检查。
+     */
+    private fun checkVisual(t: TapTarget.Visual, snapshot: ScreenSnapshot, index: NodeIndex, limits: CaptureLimits): Verdict {
+        val fg = snapshot.foregroundPackage
+        val cx = t.x
+        val cy = t.y
+        val top = index.windows
+            .filter { !isOwnOverlay(it, fg) && Bounds.of(it).contains(cx, cy) }
+            .maxByOrNull { it.layer }
+            ?: return Verdict.Blocked(AutoPauseReason.SAFETY_BLOCKED, "已拦截：无法确认截图目标所在的窗口", "visual no window")
+        if (top.pkg != fg || top.type != UiWindow.TYPE_APPLICATION) {
+            return Verdict.Blocked(AutoPauseReason.SAFETY_BLOCKED, "已拦截：截图目标不在 ${fg} 的应用窗口里（${top.pkg ?: "?"} 类型 ${top.type}）", "visual window=${top.type}")
+        }
+        val what = "${t.source.name.lowercase()}@${t.box.left},${t.box.top}"
+        fun blocked(word: String, text: String, where: String) = Verdict.Blocked(
+            AutoPauseReason.SAFETY_BLOCKED, "已拦截：${clip(text)}", "word=$word at=$where target=$what",
+        )
+
+        // OCR 文字：命中行 + 与目标框相交的行（关闭类）/ 目标框附近的行（其他）
+        val lines: List<OcrLine> = SelectorEvaluator.visibleLines(
+            (snapshot.loadedFrame ?: snapshot.visionFrame("safety"))?.ocr()?.lines.orEmpty(), snapshot, limits,
+        )
+        val dismiss = t.source == TapTarget.Visual.Source.TEMPLATE ||
+            (t.line != null && (t.matched?.let { normalize(it) in DISMISS } == true || normalize(t.line.text) in DISMISS))
+        val near = if (dismiss) t.box else expand(t.box, 0.5)
+        val ocrNear = (listOfNotNull(t.line) + lines.filter { overlaps(it.bounds, near) }).distinct()
+        for (l in ocrNear) {
+            // 关闭类：同一行里别的词（如"以后再说 立即下载"被 OCR 认成一行）不算，只看命中的那个词
+            val text = if (dismiss && l == t.line && t.matched != null && normalize(t.matched) in DISMISS) t.matched else l.text
+            findForbidden(text)?.let { return blocked(it, text, "ocr") }
+        }
+
+        // 节点：与目标框相交的节点自身文字；中心点处最深节点的可点击祖先子树（不太大时）
+        for (e in index.entries) {
+            if (e.window !== top || !e.node.visible || !overlaps(Bounds.of(e), t.box)) continue
+            for (s in listOfNotNull(e.node.text, e.node.desc)) findForbidden(s)?.let { return blocked(it, s, e.node.path) }
+        }
+        // 点下去会触发的那个可点击控件（中心点处最深节点的可点击祖先）：不是整页容器时，它整棵子树的文字都要过禁点词。
+        // 中心点处没有可点击控件（WebView/自绘区常见）就只看上面的相交节点——不拿不可点击的布局容器的整棵子树来判，
+        // 那里面是别的按钮（误拦），真正会被点到的内容已由 OCR 文字检查覆盖
+        index.deepestAt(cx, cy)?.takeIf { it.window === top }?.let { leaf ->
+            val click = index.clickTarget(leaf) ?: return@let
+            val sw = snapshot.screenWidth.toLong()
+            val sh = snapshot.screenHeight.toLong()
+            val small = sw <= 0 || sh <= 0 || Bounds.of(click).area * 100 <= sw * sh * MAX_VISUAL_CONTAINER_PCT
+            if (small) forbiddenIn(index, click, click)?.let { (word, hit) ->
+                val text = listOfNotNull(hit.node.text, hit.node.desc).first { findForbidden(it) == word }
+                return blocked(word, text, hit.node.path)
+            }
+        }
+
+        // 行内说明：目标不是关闭类时，同一水平带上的其他 OCR 行
+        if (!dismiss) {
+            for (l in lines) {
+                if (l == t.line || ocrNear.contains(l)) continue
+                if (l.bottom <= t.box.top || l.top >= t.box.bottom) continue
+                findForbidden(l.text)?.let { return blocked(it, l.text, "ocr-row") }
+            }
+        }
+
+        rateIssue()?.let { return it }
+        return approve(windowId = top.id, nodePath = null, nodeClass = null, nodeBounds = null, area = centerArea(t.box), label = what)
+    }
+
+    private fun expand(b: Bounds, f: Double): Bounds {
+        val dx = (b.width * f).toInt()
+        val dy = (b.height * f).toInt()
+        return Bounds(b.left - dx, b.top - dy, b.right + dx, b.bottom + dy)
+    }
+
+    private fun overlaps(a: Bounds, b: Bounds) = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 
     /** 前台必须属于当前规则，且不是系统界面/桌面/本应用；通配规则一律不点。 */
     private fun packageIssue(snapshot: ScreenSnapshot, rule: Rule): String? {
@@ -175,6 +271,19 @@ class ClickSafety(
         /** 任意 10 秒内最多 8 次点击；第 9 次被拦截并暂停（2.8）。 */
         const val RATE_WINDOW_MS = 10_000L
         const val RATE_MAX = 8
+
+        /** 本应用的包名：自己的悬浮窗（悬浮球、检查器）不算"目标处最上层的窗口"（悬浮窗禁区由执行器另行避让）。 */
+        const val SELF_PACKAGE = "com.pddhelper.autoswipe"
+
+        /**
+         * 本应用的悬浮层（悬浮球、状态条、规则工具条）与无障碍覆盖层：截图会拍到它们，但它们不是目标。
+         * 前台就是本应用时（只有内置测试页）本应用的窗口就是目标窗口，不算悬浮层。
+         */
+        fun isOwnOverlay(w: UiWindow, foreground: String?): Boolean =
+            w.type == UiWindow.TYPE_ACCESSIBILITY_OVERLAY || (w.pkg == SELF_PACKAGE && foreground != SELF_PACKAGE)
+
+        /** 视觉目标处可点击祖先超过屏幕面积的这个百分比时，不检查它的整棵子树（那是整页容器，不是按钮）。 */
+        const val MAX_VISUAL_CONTAINER_PCT = 30L
 
         /** 坐标兜底时手势点按的随机范围（像素，半径）。 */
         const val POINT_JITTER_PX = 6.0

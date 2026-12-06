@@ -68,19 +68,21 @@ object TryMatch {
         val safety = ClickSafety(MonotonicClock { 0L })
         val index = snapshot.index(env.limits)
         val taps = scene.actions.flatten().filterIsInstance<RuleAction.Tap>().map { tap ->
-            val t = SelectorEvaluator.target(tap.selector, snapshot, env.limits)
+            val t = SelectorEvaluator.target(tap.selector, snapshot, env.limits, env.ocrFallback)
             val entry: NodeIndex.Entry? = when (t) {
                 is TapTarget.Node -> t.entry
                 is TapTarget.Point -> index.deepestAt(t.x, t.y)
-                null -> null
+                is TapTarget.Visual, null -> null
             }
             val blocked = t?.let { safety.check(it, snapshot, rule, env.limits) as? ClickSafety.Verdict.Blocked }?.detail
             TapReport(
                 selector = SelectorJson.toText(SelectorJson.encode(tap.selector)),
-                hit = entry?.let { SelectorSuggester.describe(it.node) + if (t is TapTarget.Point) "（坐标）" else "" },
+                hit = if (t is TapTarget.Visual) visualLabel(t)
+                else entry?.let { SelectorSuggester.describe(it.node) + if (t is TapTarget.Point) "（坐标）" else "" },
                 bounds = when (t) {
                     is TapTarget.Node -> t.entry.node.let { intArrayOf(it.left, it.top, it.right, it.bottom) }
                     is TapTarget.Point -> intArrayOf(t.x.toInt() - 12, t.y.toInt() - 12, t.x.toInt() + 12, t.y.toInt() + 12)
+                    is TapTarget.Visual -> intArrayOf(t.box.left, t.box.top, t.box.right, t.box.bottom)
                     null -> null
                 },
                 blocked = blocked,
@@ -88,5 +90,11 @@ object TryMatch {
             )
         }
         return Report(sceneId, fg, fgOk, matched, engine.scene?.id, engine.ambiguous, taps)
+    }
+
+    /** 视觉目标的简述（第 12 轮）：OCR 命中的文字，或"×"图标（截图模板）。 */
+    fun visualLabel(t: TapTarget.Visual): String = when (t.source) {
+        TapTarget.Visual.Source.OCR -> "OCR“${t.matched ?: t.line?.text ?: ""}”（截图识别）"
+        TapTarget.Visual.Source.TEMPLATE -> "“×”图标（截图模板比对）"
     }
 }

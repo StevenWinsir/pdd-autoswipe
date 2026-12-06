@@ -227,7 +227,7 @@ class AppRunner(
             ActionOutcome.DONE -> {
                 rr.ladder.onProgress()
                 val clicky = scene.actions.any { it.clicks() }
-                val fp = if (clicky) SnapshotFingerprint.of(snap.windows(rule.defaults.capture).windows) else null
+                val fp = if (clicky) SnapshotFingerprint.of(snap, rule.defaults.capture) else null
                 if (rr.watchdog.feed(scene.id, fp, clicky)) {
                     log.log("watchdog: scene ${scene.id} repeated ${rule.recovery.sameSceneMaxRepeat}+ times without change")
                     return recover(rr, rr.ladder.onNoEffect(clock.nowMs()), "no effect")

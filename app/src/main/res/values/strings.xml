@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">拼多多上滑助手</string>
     <string name="accessibility_service_label">拼多多上滑助手</string>
-    <string name="accessibility_service_description">用于在视频 App 中执行上滑手势，并在有规则的目标 App 中按规则点击按钮（开始/关闭激励视频、领取奖励、关闭弹窗）。会在内存中读取目标 App 的页面文字用于匹配规则，读完即丢弃，不记录、不上传；支付、购买、提现、授权、下载安装等按钮和系统界面永远不点。本应用没有联网权限。</string>
+    <string name="accessibility_service_description">用于在视频 App 中执行上滑手势，并在有规则的目标 App 中按规则点击按钮（开始/关闭激励视频、领取奖励、关闭弹窗）。会在内存中读取目标 App 的页面文字用于匹配规则；Android 11 及以上在节点里找不到目标时，会临时截取屏幕并在本机离线识别文字（不保存截图）。读完即丢弃，不记录、不上传；支付、购买、提现、授权、下载安装等按钮和系统界面永远不点。本应用没有联网权限。</string>
 </resources>

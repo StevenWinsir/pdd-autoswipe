@@ -4,7 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,7 +32,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -39,6 +45,8 @@ import androidx.compose.ui.window.Dialog
 /**
  * 内置"点击测试页"（第 8 轮验收）：几种按钮 + 两种假弹窗，用真实的 点击入口 → 安全闸门 → 执行器 走一遍：
  * 节点点击、手势点按兜底、按描述点图标、全局弹窗库关“以后再说”、“×”启发式关弹窗、“立即支付”被拦截。
+ * 第 12 轮：一块"自绘区"（Canvas 直接画字，无障碍节点里没有文字，模拟 WebView/自绘广告），
+ * 验证 `ocr:领取奖励` 能截图识别并点中，`ocr:立即下载` 被安全闸门拦截（Android 11+）。
  */
 class ClickTestActivity : ComponentActivity() {
     private val viewModel: ClickTestViewModel by viewModels()
@@ -79,10 +87,16 @@ private fun ClickTestScreen(vm: ClickTestViewModel, onBack: () -> Unit) {
                     )
                     Button(onClick = { vm.hit(ClickTestViewModel.Target.PAY) }) { Text(ClickTestViewModel.PAY_TEXT) }
                 }
+                // 上下排开：OCR 的"同一行说明文字"检查会把同一水平带上的“立即下载”算进来（与真实任务列表一致的保守做法）
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DrawnButton(ClickTestViewModel.DRAWN_CLAIM, Color(0xFFE6492D)) { vm.hit(ClickTestViewModel.Target.DRAWN_CLAIM) }
+                    DrawnButton(ClickTestViewModel.DRAWN_DOWNLOAD, Color(0xFF2F7DE1)) { vm.hit(ClickTestViewModel.Target.DRAWN_DOWNLOAD) }
+                }
                 Text(
                     "已点：普通按钮 ${ui.counts[ClickTestViewModel.Target.NORMAL] ?: 0} · 图标 ${ui.counts[ClickTestViewModel.Target.ICON] ?: 0} · " +
                         "立即支付 ${ui.counts[ClickTestViewModel.Target.PAY] ?: 0} · 以后再说 ${ui.counts[ClickTestViewModel.Target.LATER] ?: 0} · " +
-                        "× ${ui.counts[ClickTestViewModel.Target.CLOSE] ?: 0}",
+                        "× ${ui.counts[ClickTestViewModel.Target.CLOSE] ?: 0} · 自绘领取 ${ui.counts[ClickTestViewModel.Target.DRAWN_CLAIM] ?: 0} · " +
+                        "自绘下载 ${ui.counts[ClickTestViewModel.Target.DRAWN_DOWNLOAD] ?: 0}",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -127,5 +141,28 @@ private fun ClickTestScreen(vm: ClickTestViewModel, onBack: () -> Unit) {
             }
         }
         null -> Unit
+    }
+}
+
+/**
+ * 自绘按钮（第 12 轮）：字是 Canvas 画上去的，`clearAndSetSemantics` 清空无障碍语义——节点树里看不到这几个字，
+ * 只能靠截图 OCR 找到（模拟 WebView 活动页、自绘广告）。
+ */
+@Composable
+private fun DrawnButton(label: String, color: Color, onTap: () -> Unit) {
+    Canvas(
+        Modifier.size(width = 132.dp, height = 48.dp)
+            .clearAndSetSemantics { }
+            .pointerInput(label) { detectTapGestures { onTap() } },
+    ) {
+        drawRoundRect(color, cornerRadius = CornerRadius(12.dp.toPx()))
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            this.color = android.graphics.Color.WHITE
+            textSize = 18.dp.toPx()
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+        drawContext.canvas.nativeCanvas.drawText(label, size.width / 2, size.height / 2 + paint.textSize / 3, paint)
     }
 }

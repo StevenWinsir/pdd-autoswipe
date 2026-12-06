@@ -63,6 +63,12 @@ data class RuleDefaults(
      * 内置的上滑规则关闭它以保持 v1 行为（不遍历节点树、不点击）。通配规则（`*`）不允许点击，一律视为关闭。
      */
     val globalPopups: Boolean = true,
+    /**
+     * 第 12 轮：节点树里几乎没有文字（WebView 活动页、自绘广告）时，只含文字类字段的选择器（`text` / `textAny` /
+     * `textContains` / `textRegex`，可带 `region` / `index`）自动改用截图 OCR 求值。默认关闭：OCR 按需触发，
+     * 只有规则作者明确需要时才打开；显式的 `preset: "ocr:…"` 不受此开关影响。需要 Android 11+。
+     */
+    val ocrFallback: Boolean = false,
 )
 
 data class RuleTask(
@@ -156,8 +162,8 @@ data class Selector(
     val editable: Boolean? = null,
     val scrollable: Boolean? = null,
     /**
-     * 内置复合选择器：`learned:<名称>`（页面级判断，不能与其他字段组合）、`closeIcon`（"×"启发式，2.6），
-     * 第 12 轮的 `ocr:<文字>`。
+     * 内置复合选择器：`learned:<名称>`（页面级判断，不能与其他字段组合）、`closeIcon`（"×"启发式，2.6；
+     * 第 12 轮起节点里找不到时用截图模板比对兜底），第 12 轮的 `ocr:<文字>` / `ocr`（截图 OCR，见 `vision/OcrSelector`）。
      */
     val preset: String? = null,
     /** 占屏幕百分比的区域 `[左, 上, 右, 下]`：控件**中心点**落在区域内才算命中。 */
@@ -183,6 +189,10 @@ data class Selector(
     companion object {
         val EMPTY = Selector()
         const val PRESET_CLOSE_ICON = "closeIcon"
+
+        /** 第 12 轮：`{ "preset": "ocr", 文字字段… }` 或简写 `{ "preset": "ocr:领取" }`（OCR 文字包含"领取"）。 */
+        const val PRESET_OCR = "ocr"
+        const val PRESET_OCR_PREFIX = "ocr:"
     }
 }
 
@@ -276,3 +286,39 @@ fun List<RuleAction>.flatten(): List<RuleAction> = flatMap { a ->
         else -> listOf(a)
     }
 }
+
+/** 规则里的全部选择器（含条件、动作、弹窗、入口；递归展开 any/inside/hasChild/nearest）。 */
+fun Rule.allSelectors(): List<Selector> {
+    val out = ArrayList<Selector>()
+    fun sel(s: Selector?) {
+        s ?: return
+        out += s
+        s.any?.forEach(::sel); sel(s.inside); sel(s.hasChild); sel(s.nearest)
+    }
+    fun cond(c: Condition?) {
+        when (c) {
+            is Condition.All -> c.items.forEach(::cond)
+            is Condition.AnyOf -> c.items.forEach(::cond)
+            is Condition.Not -> cond(c.item)
+            is Condition.Exists -> sel(c.selector)
+            else -> {}
+        }
+    }
+    fun acts(l: List<RuleAction>) {
+        for (a in l.flatten()) when (a) {
+            is RuleAction.Tap -> sel(a.selector)
+            is RuleAction.WaitUntil -> cond(a.cond)
+            is RuleAction.IfExists -> cond(a.cond)
+            is RuleAction.Repeat -> cond(a.until)
+            else -> {}
+        }
+    }
+    scenes.forEach { cond(it.match); acts(it.actions) }
+    tasks.forEach { acts(it.entry) }
+    popups.forEach { cond(it.match); sel(it.tap) }
+    return out
+}
+
+/** 规则用到了视觉兜底（第 12 轮）：`ocr:` 选择器或 `defaults.ocrFallback`。Android 8～10 上这些部分不会命中。 */
+val Rule.usesVision: Boolean
+    get() = defaults.ocrFallback || allSelectors().any { it.preset == Selector.PRESET_OCR || it.preset?.startsWith(Selector.PRESET_OCR_PREFIX) == true }

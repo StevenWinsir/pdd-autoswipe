@@ -7,6 +7,8 @@
   v1.1：移除包名限定，支持任意视频 App（抖音、快手、B站、小红书、视频号……）。仍只订阅上述三类事件，且只读取事件包名，不读取其他 App 的内容。
   第 7 轮：加 flagReportViewIds，让节点带上控件资源名（规则选择器的 id 字段；不加时 viewId 永远为空）。事件订阅不变。
   第 10 轮：示教录制期间由代码临时加订 typeViewClicked（SwipeAccessibilityService.setClickEventsEnabled），录完即取消；这里的静态配置不变。
+  第 12 轮：canTakeScreenshot（API 30+ 的 takeScreenshot，视觉兜底）。只在节点树里找不到目标时按需截图，截图只在内存里离线识别，不落盘；
+  Android 8～10 忽略此属性。从旧版本升级后，部分系统需要关闭再重新开启一次无障碍服务，截图能力才生效（主界面会提示）。
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeViewScrolled|typeTouchInteractionStart"
@@ -14,5 +16,6 @@
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:description="@string/accessibility_service_description"
     android:notificationTimeout="100" />

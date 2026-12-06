@@ -82,7 +82,7 @@ class PopupHandler(
         for (p in rule.popups) {
             if (p.match != null && !SceneMatcher.eval(p.match, snapshot, env)) continue
             if (p.back) return back("popup ${p.id}")
-            val target = p.tap?.let { SelectorEvaluator.target(it, snapshot, rule.defaults.capture) }
+            val target = p.tap?.let { SelectorEvaluator.target(it, snapshot, rule.defaults.capture, rule.defaults.ocrFallback) }
             if (target == null) { log.log("popup ${p.id} matched but button not found"); continue }
             return tap(target, snapshot, rule, "popup ${p.id}")
         }
@@ -110,6 +110,14 @@ class PopupHandler(
             backTried = false
             return tap(TapTarget.Node(it), snapshot, rule, "closeIcon form=${form.kind}")
         }
+        // 第 3 层兜底（第 12 轮）：节点里没有"×"时在截图上做模板比对。只对"确定的"弹窗形态（独立窗口/Dialog 类名）：
+        // "居中卡片"只是几何推测，不值得为它每轮截图，更不该据此点击
+        if (form.strong) {
+            SelectorEvaluator.visualCloseIcon(CLOSE_ICON, snapshot, form)?.let {
+                backTried = false
+                return tap(it, snapshot, rule, "closeIcon template form=${form.kind}")
+            }
+        }
         // 未知弹窗：只对"确定的"弹窗形态；认出了不点击的场景时不处理
         if (!form.strong || (scene != null && sceneTap == SceneTap.NONE)) return PopupOutcome.NONE
         if (!backTried) {
@@ -126,12 +134,17 @@ class PopupHandler(
 
     private enum class SceneTap { NONE, ON_POPUP, BENEATH }
 
+    private companion object {
+        val CLOSE_ICON = com.pddhelper.autoswipe.rules.Selector(preset = com.pddhelper.autoswipe.rules.Selector.PRESET_CLOSE_ICON)
+    }
+
     /** 场景的第一个 tap 要点哪儿：没有 tap / 在弹窗这一层上 / 被弹窗盖住（或找不到）。 */
     private fun sceneTapPlace(scene: Scene, snapshot: ScreenSnapshot, rule: Rule, form: PopupForm): SceneTap {
         val tap = scene.actions.flatten().firstOrNull { it is RuleAction.Tap } as RuleAction.Tap? ?: return SceneTap.NONE
-        return when (val t = SelectorEvaluator.target(tap.selector, snapshot, rule.defaults.capture)) {
+        return when (val t = SelectorEvaluator.target(tap.selector, snapshot, rule.defaults.capture, rule.defaults.ocrFallback)) {
             is TapTarget.Node -> if (form.onTop(t.entry)) SceneTap.ON_POPUP else SceneTap.BENEATH
             is TapTarget.Point -> if (form.bounds.contains(t.x, t.y)) SceneTap.ON_POPUP else SceneTap.BENEATH
+            is TapTarget.Visual -> if (form.bounds.contains(t.x, t.y)) SceneTap.ON_POPUP else SceneTap.BENEATH
             null -> SceneTap.BENEATH
         }
     }

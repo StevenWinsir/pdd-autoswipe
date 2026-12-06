@@ -152,6 +152,15 @@ object RuleParser {
 
         fun err(path: String, msg: String) { errors += RuleIssue(path, msg) }
 
+        private var visionWarned = false
+
+        /** 用到视觉能力（第 12 轮）时提示一次：Android 8～10 上不可用。 */
+        fun visionWarning(path: String) {
+            if (visionWarned) return
+            visionWarned = true
+            warnings += RuleIssue(path, "用到了视觉兜底（截图 + OCR）：需要 Android 11+；Android 8～10 上 ocr: 选择器一律视为不命中")
+        }
+
         fun rule(e: JsonElement): Rule? {
             val o = obj(e, "") ?: return null
             keys(o, "", setOf("schema", "id", "name", "version", "packages", "appVersionHint", "defaults", "tasks", "scenes", "popups", "recovery"))
@@ -258,13 +267,17 @@ object RuleParser {
 
         private fun defaults(e: JsonElement, path: String): RuleDefaults? {
             val o = obj(e, path) ?: return null
-            keys(o, path, setOf("tickMs", "allowLandscape", "capture", "globalPopups"))
+            keys(o, path, setOf("tickMs", "allowLandscape", "capture", "globalPopups", "ocrFallback"))
             var d = RuleDefaults()
             o["tickMs"]?.let { t ->
                 range(t, "$path.tickMs", 100.0, 10_000.0)?.let { (a, b) -> d = d.copy(tickMs = a.toLong()..b.toLong()) }
             }
             bool(o, "allowLandscape", "$path.allowLandscape")?.let { d = d.copy(allowLandscape = it) }
             bool(o, "globalPopups", "$path.globalPopups")?.let { d = d.copy(globalPopups = it) }
+            bool(o, "ocrFallback", "$path.ocrFallback")?.let {
+                d = d.copy(ocrFallback = it)
+                if (it) visionWarning("$path.ocrFallback")
+            }
             o["capture"]?.let { c ->
                 val co = obj(c, "$path.capture") ?: return@let
                 keys(co, "$path.capture", setOf("maxDepth", "maxNodes"))
@@ -441,7 +454,7 @@ object RuleParser {
             if (preset != null) {
                 when {
                     preset == Selector.PRESET_CLOSE_ICON -> if (use == SelUse.REF) err("$path.preset", "closeIcon 不能用作参照控件")
-                    preset.startsWith("ocr:") -> err("$path.preset", "暂不支持（第 12 轮实现视觉兜底）")
+                    preset == Selector.PRESET_OCR || preset.startsWith(Selector.PRESET_OCR_PREFIX) -> ocrSelector(s, path, use)
                     preset !in ctx.knownPresets -> err("$path.preset", "未知预设：$preset（可用：${(ctx.knownPresets + Selector.PRESET_CLOSE_ICON).joinToString()}）")
                     preset.startsWith("learned:") && s.copy(preset = null) != Selector.EMPTY ->
                         err("$path.preset", "learned: 是页面级判断，不能与其他选择器字段组合")
@@ -462,6 +475,24 @@ object RuleParser {
                 err(path, "空选择器：tap 的目标至少需要一个条件字段"); return null
             }
             return s
+        }
+
+        /**
+         * `ocr:` 选择器（第 12 轮）：只能与文字字段（text/textAny/textContains/textRegex）和 region/index 组合；
+         * 不能当参照控件（截图里没有节点关系）；`ocr:` 后的文字不能为空，单独的 `ocr` 至少要一个文字字段。
+         */
+        private fun ocrSelector(s: Selector, path: String, use: SelUse) {
+            val p = "$path.preset"
+            if (use == SelUse.REF) { err(p, "ocr 选择器不能用作参照控件（截图识别没有节点结构）"); return }
+            val short = s.preset!!.removePrefix(Selector.PRESET_OCR)
+            if (short.isNotEmpty() && short.removePrefix(":").isBlank()) { err(p, "ocr: 后面需要要找的文字，如 \"ocr:领取\""); return }
+            val rest = s.copy(preset = null, text = null, textAny = null, textContains = null, textRegex = null, region = null, index = null)
+            if (rest != Selector.EMPTY) {
+                err(p, "ocr 选择器只能与 text / textAny / textContains / textRegex / region / index 组合"); return
+            }
+            val textual = s.text != null || s.textAny != null || s.textContains != null || s.textRegex != null
+            if (short.isEmpty() && !textual) { err(p, "单独的 \"ocr\" 需要至少一个文字字段（text / textAny / textContains / textRegex），或写成 \"ocr:文字\""); return }
+            visionWarning(p)
         }
 
         private fun pctRect(e: JsonElement, path: String): PctRect? {

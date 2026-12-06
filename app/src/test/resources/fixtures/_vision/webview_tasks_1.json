@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "foregroundPackage": "com.example.video.lite",
+  "activity": "com.example.video.lite.web.WebActivity",
+  "screen": [1080, 2400],
+  "windows": [
+    {
+      "id": 11, "type": 1, "layer": 0, "pkg": "com.example.video.lite", "active": true, "bounds": [0, 0, 1080, 2400],
+      "root": {
+        "cls": "android.widget.FrameLayout", "bounds": [0, 0, 1080, 2400],
+        "children": [
+          { "cls": "android.widget.ImageView", "id": "com.example.video.lite:id/back", "desc": "返回", "bounds": [20, 90, 140, 210], "flags": "C" },
+          { "cls": "android.webkit.WebView", "bounds": [0, 220, 1080, 2400], "flags": "S" }
+        ]
+      }
+    },
+    { "id": 99, "type": 1, "layer": 5, "pkg": "com.pddhelper.autoswipe", "active": false, "bounds": [0, 2200, 1080, 2300] }
+  ],
+  "ocr": [
+    { "text": "每日福利", "bounds": [380, 300, 700, 360] },
+    { "text": "领取", "bounds": [440, 1200, 640, 1270] },
+    { "text": "下载抖音极速版领500金币", "bounds": [60, 1600, 700, 1660] },
+    { "text": "去完成", "bounds": [820, 1600, 1000, 1660] },
+    { "text": "立即下载", "bounds": [340, 2000, 740, 2080] },
+    { "text": "看广告 · 广告播放中 领取", "bounds": [100, 2220, 980, 2280] }
+  ]
+}

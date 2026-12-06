@@ -52,7 +52,7 @@ class ExecContext(
     val task: RuleTask = rule.defaultTask,
     /** 当前场景 id（waitCountdown 的退化等待"等到离开当前场景"用）；null = 不在场景里（如任务入口）。 */
     val sceneId: String? = null,
-    val env: MatchEnv = MatchEnv(limits = rule.defaults.capture),
+    val env: MatchEnv = MatchEnv(limits = rule.defaults.capture, ocrFallback = rule.defaults.ocrFallback),
     val hooks: ExecHooks = ExecHooks.NONE,
 ) {
     private var current: ScreenSnapshot? = snapshot
@@ -160,7 +160,7 @@ class ActionExecutor(
         val attempts = if (expect == null) 1 else 2
         for (attempt in 1..attempts) {
             val snap = ctx.snapshot()
-            val target = SelectorEvaluator.target(a.selector, snap, ctx.rule.defaults.capture)
+            val target = SelectorEvaluator.target(a.selector, snap, ctx.rule.defaults.capture, ctx.rule.defaults.ocrFallback)
             if (target == null) {
                 if (attempt == 1) {
                     log.log("tap target not found" + if (a.optional) " (optional, skipped)" else "")

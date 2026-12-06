@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -13,6 +14,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -41,6 +43,12 @@ import com.pddhelper.autoswipe.service.accessibility.SwipeAccessibilityService
 import com.pddhelper.autoswipe.service.foreground.SchedulerController
 import com.pddhelper.autoswipe.state.RunState
 import com.pddhelper.autoswipe.state.RunStateHub
+import com.pddhelper.autoswipe.vision.MlKitOcr
+import com.pddhelper.autoswipe.vision.RunVision
+import com.pddhelper.autoswipe.vision.Screenshots
+import com.pddhelper.autoswipe.vision.VisionFrame
+import com.pddhelper.autoswipe.vision.VisionSource
+import com.pddhelper.autoswipe.vision.VisionSupport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,6 +77,7 @@ object ToolsOverlay {
     private lateinit var tvStatus: TextView
     private lateinit var btnInspect: Button
     private lateinit var btnSample: Button
+    private lateinit var btnShot: Button
     private lateinit var btnRecord: Button
     private lateinit var btnUndo: Button
     private var inspector: View? = null
@@ -118,13 +127,16 @@ object ToolsOverlay {
         val ctx: Context = svc
         tvStatus = text(ctx, "规则工具：切到目标 App 后点按钮（3 秒后采集）", 12f).apply { maxWidth = dp(ctx, 260) }
         btnInspect = button(ctx, "检查") { startCountdown("检查") { inspect() } }
-        btnSample = button(ctx, "采样") { startCountdown("采样") { sample() } }
+        btnSample = button(ctx, "采样") { startCountdown("采样") { sample(withShot = false) } }
+        // 第 12 轮：采样附带截图 + OCR（Android 11+）
+        btnShot = button(ctx, "采样+截图") { startCountdown("采样+截图") { sample(withShot = true) } }
+            .apply { if (!VisionSupport.sdkSupported) visibility = View.GONE }
         btnRecord = button(ctx, "录制") { if (recording == null) startRecording() else stopRecording(discard = false) }
         btnUndo = button(ctx, "撤销") { undoStep() }.apply { visibility = View.GONE }
         val close = button(ctx, "✕") { close() }
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            listOf(btnInspect, btnSample, btnRecord, btnUndo, close).forEach { addView(it) }
+            listOf(btnInspect, btnSample, btnShot, btnRecord, btnUndo, close).forEach { addView(it) }
         }
         val b = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -171,9 +183,9 @@ object ToolsOverlay {
 
     private class Capture(val snapshot: ScreenSnapshot, val limits: CaptureLimits, val rule: Rule?)
 
-    /** 在后台线程采集当前页面；前台不是可检查的 App 时给出原因。 */
-    private fun capture(svc: AccessibilityService): Pair<Capture?, String?> {
-        val snap = AccessibilitySnapshotProvider(svc).capture()
+    /** 在后台线程采集当前页面；前台不是可检查的 App 时给出原因。[vision] 非空 = 快照可以截图（试匹配 ocr: 选择器、采样附带截图）。 */
+    private fun capture(svc: AccessibilityService, vision: VisionSource = VisionSource.NONE): Pair<Capture?, String?> {
+        val snap = AccessibilitySnapshotProvider(svc, vision = vision).capture()
         val pkg = snap.foregroundPackage ?: return null to "前台 App 未确认，请稍后再试"
         if (pkg == svc.packageName) return null to "当前是本应用：请在倒计时内切到目标 App"
         if (RuleParser.isSystemPackage(pkg) || snap.foregroundIsHome) return null to "当前是系统界面/桌面（$pkg），不采集"
@@ -194,15 +206,38 @@ object ToolsOverlay {
         }
     }
 
-    private fun sample() {
+    private fun sample(withShot: Boolean) {
         val svc = service ?: return
         worker.execute {
-            val (c, err) = capture(svc)
-            if (c == null) { status("采样：$err"); return@execute }
+            // 采样+截图：截图前先藏起工具条（不拍进截图），截图并做 OCR，OCR 结果随快照写进 json，截图另存同名 png
+            val shot: Bitmap? = if (withShot && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) takeShotHidingBar(svc) else null
+            if (withShot && shot == null) { status("采样+截图：${Screenshots.lastError ?: "截图不可用"}"); return@execute }
+            val frame = shot?.let { b -> MlKitOcr.recognize(b).let { r -> VisionFrame(b.width, b.height, 0, null, {}) { r } } }
+            val (c, err) = capture(svc, frame?.let { f -> VisionSource { f } } ?: VisionSource.NONE)
+            if (c == null) { shot?.recycle(); status("采样：$err"); return@execute }
+            c.snapshot.visionFrame("sample")?.ocr()
             val s = runCatching {
                 SceneSamples.save(svc, c.snapshot, SampleNaming.group(c.rule?.takeIf { !it.isWildcard }?.id, c.snapshot.foregroundPackage), limits = c.limits)
-            }.getOrElse { status("采样失败：${it.message}"); return@execute }
-            status("已采样：${s.group}/${s.name}（到“采样管理”里改名、导出）")
+            }.getOrElse { shot?.recycle(); status("采样失败：${it.message}"); return@execute }
+            val shotOk = shot?.let { SceneSamples.saveShot(s, it).also { _ -> it.recycle() } }
+            val extra = when (shotOk) {
+                null -> ""
+                true -> frame?.ocr()?.let { "，含截图与 ${it.lines.size} 行 OCR" } ?: "，含截图（OCR 不可用：${MlKitOcr.failure}）"
+                false -> "，截图保存失败"
+            }
+            status("已采样：${s.group}/${s.name}$extra（到“采样管理”里改名、导出）")
+        }
+    }
+
+    /** 藏起工具条后截图（API 30+，后台线程）。 */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+    private fun takeShotHidingBar(svc: AccessibilityService): Bitmap? {
+        main.post { bar?.visibility = View.INVISIBLE }
+        Thread.sleep(250)
+        try {
+            return Screenshots.take(svc).bitmap
+        } finally {
+            main.post { bar?.visibility = View.VISIBLE }
         }
     }
 
@@ -286,10 +321,12 @@ object ToolsOverlay {
             startCountdown("试匹配 $sceneId") {
                 val svc = service ?: return@startCountdown
                 worker.execute {
-                    val (c, err) = capture(svc)
-                    if (c == null) { status("试匹配：$err"); _tryMatch.value = "未完成：$err"; return@execute }
+                    // 第 12 轮：试匹配也能检查 ocr: 选择器与"×"模板兜底（按需截图，用完释放）
+                    val vision = RunVision()
+                    val (c, err) = capture(svc, vision.sourceFor(svc))
+                    if (c == null) { vision.close(); status("试匹配：$err"); _tryMatch.value = "未完成：$err"; return@execute }
                     val env = SchedulerController.matchEnv(rule).copy(limits = c.limits)
-                    val report = TryMatch.run(rule, sceneId, c.snapshot, env)
+                    val report = try { TryMatch.run(rule, sceneId, c.snapshot, env) } finally { vision.close() }
                     val summary = report?.summary() ?: "规则里没有场景 $sceneId"
                     _tryMatch.value = summary
                     status(if (report?.matched == true) "试匹配：命中" else "试匹配：未命中")
