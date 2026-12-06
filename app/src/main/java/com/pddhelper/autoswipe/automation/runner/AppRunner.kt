@@ -45,14 +45,16 @@ data class RunContext(
     val recoveryLevel: Int = 0,
     /** 本任务预算计数器的今日值与上限，如 `3/10`。 */
     val progress: String? = null,
+    /** 按计划运行时的进度（第 11 轮），如 `计划 2/3`。 */
+    val plan: String? = null,
 ) {
     /**
      * 一行说明，如"示例视频极速版 · 看广告 3/10 · ad_playing 23s"；不在规则里时为 null。
      * [nowMs] 为 null 时不显示等待秒数（通知栏不逐秒刷新）。
      */
     fun describe(nowMs: Long?): String? {
-        val name = ruleName ?: return null
-        val parts = mutableListOf(name)
+        val name = ruleName ?: return plan
+        val parts = listOfNotNull(plan, name).toMutableList()
         taskName?.let { parts += it + (progress?.let { p -> " $p" } ?: "") }
         val wait = if (nowMs == null) null else waitUntilMs?.let { ((it - nowMs + 999) / 1000).coerceAtLeast(0) }
         parts += (sceneId ?: "未识别") + (wait?.let { " ${it}s" } ?: "")
@@ -102,9 +104,18 @@ class AppRunner(
     private val onTasksDone: (Rule) -> Unit = {},
     /** L4：规则可能失效（悬浮窗/通知显示，交给用户）。 */
     private val onStale: (Rule, RuleTask) -> Unit = { _, _ -> },
+    /** 第 11 轮：按 App / 按任务的统计与规则健康度。 */
+    private val observer: RunObserver = RunObserver.NONE,
+    /** 第 11 轮：按计划运行时多个 AppRunner 共用同一个上下文流（悬浮窗/通知只订阅一个）。 */
+    private val _context: MutableStateFlow<RunContext> = MutableStateFlow(RunContext()),
+    /** 第 11 轮：计划进度（如"计划 2/3"），显示在上下文最前面。 */
+    private val planLabel: String? = null,
 ) {
-    private val _context = MutableStateFlow(RunContext())
     val context: StateFlow<RunContext> = _context.asStateFlow()
+
+    /** 第 11 轮：只跑计划里的一项（[runItem]）。任务全部完成/L4 放弃时返回结果，而不是结束整个运行。 */
+    private var itemMode = false
+    private var itemResult: ItemResult? = null
 
     /** 一条规则在本次运行里的进度。 */
     private inner class RuleRun(val rule: Rule) {
@@ -133,6 +144,7 @@ class AppRunner(
 
     /** 用户主动离开（守卫因回到桌面/本应用而暂停）：解除锁定，回来时按前台重新选规则。 */
     fun releasePin() {
+        if (itemMode) return // 计划项固定在目标 App：用户回来后（守卫恢复运行）接着跑
         if (pinned != null) log.log("pin released (user left the app)")
         pinned = null
     }
@@ -143,6 +155,23 @@ class AppRunner(
         while (true) {
             if (!budget.awaitRunning()) return
             if (!tick()) return
+        }
+    }
+
+    /**
+     * 第 11 轮（编排器调用）：只跑 [rule]（计划项派生出的规则，通常只含一个任务）。开始前不调用 `budget.start()`
+     * （整个计划共用一份会话/休息/总上限）；从第一轮起就锁定目标 App（前台是别的 App → L2，桌面 → 空转等守卫）。
+     * 任务全部完成 → [ItemResult.COMPLETED]；L4 放弃 → [ItemResult.FAILED]（不暂停，交给编排器跳到下一项）；
+     * 整个运行结束（停止/上限/异常）→ [ItemResult.ENDED]。
+     */
+    suspend fun runItem(rule: Rule): ItemResult {
+        itemMode = true
+        itemResult = null
+        pinned = rule
+        log.log("item start rule=${rule.id} tasks=${rule.tasks.joinToString(",") { it.id }}")
+        while (true) {
+            if (!budget.awaitRunning()) return ItemResult.ENDED
+            if (!tick()) return itemResult ?: ItemResult.ENDED
         }
     }
 
@@ -165,7 +194,7 @@ class AppRunner(
             }
         }
         if (snap == null || rule == null) {
-            _context.value = RunContext()
+            _context.value = RunContext(plan = planLabel)
             log.log("tick fg=${snap?.foregroundPackage ?: "?"} rule=- scene=- (no rule for foreground)")
             return idle(rule)
         }
@@ -188,6 +217,7 @@ class AppRunner(
             rr.sceneSince = now
         }
         publish(rr)
+        observer.onTick(rule, task, m.scene?.id, budget.runningMs())
         log.log(describe(snap, rule, m.scene?.id, now - t0) + (if (m.ambiguous.isNotEmpty()) " ambiguous=${m.ambiguous}" else "") + if (rr.verbose) " task=${task.id}" else "")
         afterPopup(popups.genericPopups(snap, rule, m.scene, e), rule)?.let { return it }
         val scene = m.scene ?: return recover(rr, rr.ladder.onUnknown(now), "unknown scene")
@@ -271,6 +301,7 @@ class AppRunner(
 
     private suspend fun finishTask(rr: RuleRun, why: String): Boolean {
         log.log("task ${rr.task?.id} finished ($why)")
+        rr.task?.let { observer.onTaskEnd(rr.rule, it, stale = false) }
         rr.taskIndex++
         rr.started = false
         rr.restarting = false
@@ -283,6 +314,10 @@ class AppRunner(
     /** 规则的任务全部完成：结束本次运行。 */
     private fun allDone(rr: RuleRun): Boolean {
         log.log("rule ${rr.rule.id}: all tasks done")
+        if (itemMode) {
+            if (itemResult == null) itemResult = ItemResult.COMPLETED
+            return false
+        }
         onTasksDone(rr.rule)
         budget.finishTasks()
         return false
@@ -301,7 +336,10 @@ class AppRunner(
     private suspend fun recover(rr: RuleRun, step: RecoveryStep?, why: String): Boolean {
         publish(rr)
         if (step == null) return idle(rr.rule)
-        if (step !is RecoveryStep.Wait) log.log("recovery L${step.level} ${step.javaClass.simpleName.lowercase()} ($why)")
+        if (step !is RecoveryStep.Wait) {
+            log.log("recovery L${step.level} ${step.javaClass.simpleName.lowercase()} ($why)")
+            observer.onRecovery(rr.rule, rr.task ?: rr.rule.defaultTask, step.level)
+        }
         val ctx by lazy { ExecContext(rr.rule, snapshots.capture(), snapshots, rr.task ?: rr.rule.defaultTask, null, matchEnv(rr), hooks(rr, null)) }
         return when (step) {
             is RecoveryStep.Wait -> handle(sleep(step.ms))
@@ -322,10 +360,16 @@ class AppRunner(
                 val task = rr.task ?: rr.rule.defaultTask
                 log.log("recovery L4 give up: rule ${rr.rule.id} task ${task.id} may be stale")
                 onStale(rr.rule, task)
+                observer.onTaskEnd(rr.rule, task, stale = true)
                 rr.taskIndex++
                 rr.started = false
                 rr.sceneId = null
                 publish(rr)
+                if (itemMode) {
+                    // 计划项：记为失败，交给编排器跳到下一项（不暂停）
+                    itemResult = ItemResult.FAILED
+                    return rr.task != null
+                }
                 if (rr.task != null) return true
                 // 没有下一个任务可跑：交给用户（不自动恢复）
                 if (state?.value == RunState.Running) dispatch(RunEvent.AutoPause(AutoPauseReason.RULE_STALE))
@@ -353,7 +397,12 @@ class AppRunner(
             return popups.genericPopups(snapshot, rr.rule, scene, e)
         }
 
-        override fun count(name: String): Int = counters.increment(rr.rule.id, name).also { publish(rr) }
+        override fun count(name: String): Int = counters.increment(rr.rule.id, name).also {
+            publish(rr)
+            observer.onCount(rr.rule, rr.task ?: rr.rule.defaultTask, name, it)
+        }
+
+        override fun expectResult(ok: Boolean) = observer.onExpect(rr.rule, ok)
 
         override fun waiting(untilMs: Long?) { _context.update { it.copy(waitUntilMs = untilMs) } }
 
@@ -365,7 +414,7 @@ class AppRunner(
         val b = task?.budget
         val progress = if (b?.counter != null && b.dailyMax != null) "${counters.get(rr.rule.id, b.counter)}/${b.dailyMax}" else null
         _context.update {
-            RunContext(rr.rule.id, rr.rule.name, task?.id, rr.sceneId, task?.name, it.waitUntilMs.takeIf { _ -> it.ruleId == rr.rule.id }, rr.ladder.level, progress)
+            RunContext(rr.rule.id, rr.rule.name, task?.id, rr.sceneId, task?.name, it.waitUntilMs.takeIf { _ -> it.ruleId == rr.rule.id }, rr.ladder.level, progress, planLabel)
         }
     }
 

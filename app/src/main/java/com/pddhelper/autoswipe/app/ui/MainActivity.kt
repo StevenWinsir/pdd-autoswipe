@@ -45,6 +45,9 @@ private fun MainRoute(viewModel: MainViewModel) {
     val stats by viewModel.schedulerStats.collectAsState()
     val gestureIssue by viewModel.gestureIssue.collectAsState()
     val taskRules by viewModel.taskRules.collectAsState()
+    val todayRows by viewModel.todayRows.collectAsState()
+    val versionNotices by viewModel.versionNotices.collectAsState()
+    val runMode by viewModel.runMode.collectAsState()
     val runCtx by viewModel.runContext.collectAsState()
     val quickTest by viewModel.quickTest.collectAsState()
     val fixedSeed by viewModel.fixedSeed.collectAsState()
@@ -138,5 +141,11 @@ private fun MainRoute(viewModel: MainViewModel) {
         },
         onOpenRuleManager = { context.startActivity(android.content.Intent(context, RuleManagerActivity::class.java)) },
         onOpenSamples = { context.startActivity(android.content.Intent(context, SamplesActivity::class.java)) },
+        todayRows = todayRows,
+        versionNotices = versionNotices,
+        runMode = runMode,
+        onStartPlan = viewModel::startPlan,
+        onOpenPlan = { context.startActivity(android.content.Intent(context, PlanEditorActivity::class.java)) },
+        onAckVersion = viewModel::acknowledgeVersion,
     )
 }

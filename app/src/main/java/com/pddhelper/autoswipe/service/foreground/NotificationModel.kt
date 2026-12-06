@@ -34,3 +34,18 @@ data class NotificationModel(
         }
     }
 }
+
+/** 第 11 轮：计划结束通知的摘要，如"完成 2 项、失败 1 项（快手极速版 · 浏览任务）"。 */
+object PlanSummary {
+    fun text(reports: List<com.pddhelper.autoswipe.automation.plan.PlanItemReport>): String {
+        if (reports.isEmpty()) return "没有执行任何项"
+        val by = reports.groupBy { it.status }
+        val parts = mutableListOf<String>()
+        by[com.pddhelper.autoswipe.automation.plan.ItemStatus.DONE]?.let { parts += "完成 ${it.size} 项" }
+        by[com.pddhelper.autoswipe.automation.plan.ItemStatus.FAILED]?.let { l ->
+            parts += "失败 ${l.size} 项（" + l.joinToString("、") { "${it.ruleName ?: it.item.ruleId} · ${it.taskName ?: it.item.taskId}" } + "）"
+        }
+        by[com.pddhelper.autoswipe.automation.plan.ItemStatus.SKIPPED]?.let { parts += "跳过 ${it.size} 项" }
+        return parts.joinToString("，")
+    }
+}

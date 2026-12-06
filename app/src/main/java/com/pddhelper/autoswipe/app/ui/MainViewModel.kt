@@ -2,6 +2,9 @@ package com.pddhelper.autoswipe.app.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import com.pddhelper.autoswipe.data.AppData
 import com.pddhelper.autoswipe.data.AppSettings
 import com.pddhelper.autoswipe.data.ProfilesState
@@ -47,6 +50,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 前台服务负责常驻通知与悬浮窗；先拉起它，再开始运行
         val err = RunForegroundService.ensureRunning(getApplication())
         _runMessage.value = err ?: SchedulerController.startWithActiveProfile()
+    }
+
+    /** 第 11 轮：按每日计划运行。 */
+    fun startPlan() {
+        val err = RunForegroundService.ensureRunning(getApplication())
+        _runMessage.value = err ?: SchedulerController.startPlan()
+        refreshToday()
     }
 
     fun stopRun() { _runMessage.value = null; SchedulerController.stop() }
@@ -98,8 +108,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun acceptDisclaimer() = AppData.updateSettings { it.copy(acceptedDisclaimerVersion = Disclaimer.VERSION) }
 
+    // ------------------------------------------------------------ 第 11 轮：今日进度
+
+    val plan: StateFlow<com.pddhelper.autoswipe.automation.plan.DayPlan> = AppData.plan
+    val runMode: StateFlow<SchedulerController.RunMode?> = SchedulerController.runMode
+
+    private val _todayRows = MutableStateFlow<List<PlanRow>>(emptyList())
+    /** 计划每一项的今日进度（计数器/目标、完成状态、健康度警告）。 */
+    val todayRows: StateFlow<List<PlanRow>> = _todayRows.asStateFlow()
+
+    private val _versionNotices = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    /** 目标 App 版本变化提示（包名, 文字）。 */
+    val versionNotices: StateFlow<List<Pair<String, String>>> = _versionNotices.asStateFlow()
+
+    fun refreshToday() {
+        val ctx = getApplication<Application>()
+        val rules = SchedulerController.ruleSet().first
+        val progress = com.pddhelper.autoswipe.data.CounterPrefs.planProgress(ctx)
+        val counters = com.pddhelper.autoswipe.data.CounterPrefs.counters(ctx)
+        _todayRows.value = PlanRows.of(AppData.plan.value, rules, { progress.get(it) }, counters::get, SchedulerController::isRuleEnabled, SchedulerController::health)
+    }
+
+    private fun refreshVersions() {
+        val rules = SchedulerController.ruleSet().first ?: return
+        val used = (AppData.plan.value.enabledItems.mapNotNull { rules.byId(it.ruleId) } + rules.optIn.filter(SchedulerController::isRuleEnabled)).distinctBy { it.id }
+        _versionNotices.value = SchedulerController.versionNotices(used)
+    }
+
+    fun acknowledgeVersion(pkg: String) {
+        SchedulerController.acknowledgeVersion(pkg)
+        _versionNotices.value = _versionNotices.value.filterNot { it.first == pkg }
+    }
+
+    init {
+        // 计划改动、运行中计数/场景变化（RunContext 更新）时刷新今日进度
+        viewModelScope.launch {
+            combine(AppData.plan, AppData.settings, SchedulerController.runContext, RunStateHub.state) { _, _, _, _ -> }.collect { refreshToday() }
+        }
+    }
+
     fun refresh() {
         refreshTaskRules()
+        refreshToday()
+        refreshVersions()
         _permissions.value = checker.snapshot()
     }
 }

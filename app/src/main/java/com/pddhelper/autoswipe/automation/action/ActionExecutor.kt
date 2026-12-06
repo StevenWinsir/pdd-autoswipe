@@ -33,6 +33,9 @@ interface ExecHooks {
     /** 当前时刻（单调时钟毫秒）。 */
     fun nowMs(): Long = 0
 
+    /** `tap.expect` 的结果（第 11 轮，规则健康度用）：true = 进入了期望场景；false = 重试后仍没进入。 */
+    fun expectResult(ok: Boolean) {}
+
     companion object {
         val NONE = object : ExecHooks {}
     }
@@ -173,12 +176,13 @@ class ActionExecutor(
             val expected = ctx.rule.scenes.filter { it.id in expect.scenes }
             val w = poll(budget, ctx, expect.timeoutS) { s -> SceneMatcher.match(s, expected, ctx.env).scene != null }
             when (w) {
-                Polled.MET -> return ActionOutcome.DONE
+                Polled.MET -> { ctx.hooks.expectResult(true); return ActionOutcome.DONE }
                 Polled.TIMEOUT -> log.log("tap expect ${expect.scenes} not reached in ${expect.timeoutS}s (attempt $attempt)")
                 is Polled.Stop -> return w.outcome
             }
         }
         log.log("expect failed")
+        ctx.hooks.expectResult(false)
         return ActionOutcome.RECOVER
     }
 

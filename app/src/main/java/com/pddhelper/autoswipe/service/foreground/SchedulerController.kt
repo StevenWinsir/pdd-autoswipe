@@ -101,7 +101,79 @@ object SchedulerController {
     private val clock = MonotonicClock { SystemClock.elapsedRealtime() }
 
     /** 停止原因：通知据此区分"用户停止"与"到点自动停止"（5.7）。 */
-    enum class StopCause { USER, TIMER, LIMIT, TASKS_DONE }
+    enum class StopCause { USER, TIMER, LIMIT, TASKS_DONE, PLAN_DONE }
+
+    /** 第 11 轮：两种开始方式。 */
+    enum class RunMode { CURRENT_APP, PLAN }
+
+    private val _runMode = MutableStateFlow<RunMode?>(null)
+    /** 本次（或上一次）运行的开始方式；null = 还没运行过。 */
+    val runMode: StateFlow<RunMode?> = _runMode.asStateFlow()
+
+    private val _planReports = MutableStateFlow<List<com.pddhelper.autoswipe.automation.plan.PlanItemReport>>(emptyList())
+    /** 第 11 轮：本次按计划运行里各项的结果（按处理顺序）；用于结束通知。 */
+    val planReports: StateFlow<List<com.pddhelper.autoswipe.automation.plan.PlanItemReport>> = _planReports.asStateFlow()
+
+    /** 规则最近 7 天的健康度（2.10）。 */
+    fun health(rule: com.pddhelper.autoswipe.rules.Rule): com.pddhelper.autoswipe.stats.RuleHealth =
+        com.pddhelper.autoswipe.stats.RuleHealth.of(com.pddhelper.autoswipe.data.CounterPrefs.health(PddApp.instance), rule.id)
+
+    /** 目标 App 当前安装的版本（读不到为 null）。 */
+    fun installedVersion(pkg: String): String? = runCatching {
+        @Suppress("DEPRECATION")
+        PddApp.instance.packageManager.getPackageInfo(pkg, 0).versionName
+    }.getOrNull()
+
+    /**
+     * 版本变化提示（2.10）：[rules] 里每个已安装的目标 App，版本与上次确认的不同（或低于规则的 appVersionHint）时给一条。
+     * 第一次见到的 App 直接记下当前版本，不提示。
+     */
+    fun versionNotices(rules: List<com.pddhelper.autoswipe.rules.Rule>): List<Pair<String, String>> {
+        val ack = AppData.appVersions.value
+        val firstSeen = HashMap<String, String>()
+        val out = mutableListOf<Pair<String, String>>()
+        for (r in rules) for (pkg in r.packages) {
+            if (pkg == com.pddhelper.autoswipe.rules.Rule.WILDCARD) continue
+            val v = installedVersion(pkg) ?: continue
+            val known = ack[pkg]
+            if (known == null) firstSeen[pkg] = v
+            com.pddhelper.autoswipe.stats.AppVersionCheck.notice(r.name, r.appVersionHint, known, v)?.let { out += pkg to it }
+        }
+        if (firstSeen.isNotEmpty()) AppData.acknowledgeAppVersions(firstSeen)
+        return out.distinctBy { it.first }
+    }
+
+    /** 用户点了"知道了"：记下当前版本，不再提示。 */
+    fun acknowledgeVersion(pkg: String) { installedVersion(pkg)?.let { AppData.acknowledgeAppVersions(mapOf(pkg to it)) } }
+
+    /**
+     * 第 11 轮"按计划运行"：用当前方案的节奏参数（swipeFeed 停留、会话/休息/总上限），按每日计划依次跑各项。
+     * @return null = 已开始；否则为不能开始的原因。
+     */
+    @Synchronized
+    fun startPlan(): String? {
+        StartGate.blockReason(AppData.settings.value)?.let { return it }
+        val profile = AppData.activeProfile
+        val errors = ProfileValidator.validate(profile)
+        if (errors.isNotEmpty()) return "方案“${profile.name}”参数有误：${errors.first().message}"
+        val schedule = AppData.settings.value.stopSchedule
+        StopSchedule.validate(schedule)?.let { return it }
+        val plan = AppData.plan.value
+        if (plan.enabledItems.isEmpty()) return "每日计划里没有启用的项：先在“每日计划”里添加"
+        com.pddhelper.autoswipe.automation.plan.PlanCheck.planIssues(plan).firstOrNull()?.let { return it }
+        val (rules, ruleError) = loadRules()
+        if (rules == null) return ruleError
+        val progress = com.pddhelper.autoswipe.data.CounterPrefs.planProgress(PddApp.instance)
+        val runnable = plan.enabledItems.filter {
+            com.pddhelper.autoswipe.automation.plan.PlanCheck.issues(it, rules.byId(it.ruleId), ::isRuleEnabled).isEmpty() &&
+                progress.get(it.id).status != com.pddhelper.autoswipe.automation.plan.ItemStatus.DONE
+        }
+        if (runnable.isEmpty()) {
+            val firstIssue = plan.enabledItems.firstNotNullOfOrNull { com.pddhelper.autoswipe.automation.plan.PlanCheck.issues(it, rules.byId(it.ruleId), ::isRuleEnabled).firstOrNull() }
+            return firstIssue ?: "今天的计划已全部完成（可在“每日计划”里重新开始今天的计划）"
+        }
+        return start(effectiveScheduler(profile), profile.gesture, schedule, profile.name, plan)
+    }
 
     private val _stopCause = MutableStateFlow<StopCause?>(null)
     val stopCause: StateFlow<StopCause?> = _stopCause.asStateFlow()
@@ -212,6 +284,8 @@ object SchedulerController {
         gestureParams: GestureParams = GestureParams(),
         stopSchedule: StopSchedule = StopSchedule.Off,
         profileName: String = AppData.activeProfile.name,
+        /** 第 11 轮：按计划运行；null = 只跑当前 App（按前台包名选规则）。 */
+        plan: com.pddhelper.autoswipe.automation.plan.DayPlan? = null,
     ): String? {
         val errors = SchedulerParamsValidator.validate(params) + GestureParamsValidator.validate(gestureParams)
         if (errors.isNotEmpty()) return errors.first().message
@@ -224,14 +298,16 @@ object SchedulerController {
         _stopCause.value = null
         _gestureIssue.value = null
         _profileName.value = profileName
+        _runMode.value = if (plan != null) RunMode.PLAN else RunMode.CURRENT_APP
+        _planReports.value = emptyList()
         // 第 6 轮：统计 + 断线守护 + 调试日志
         val startedWall = System.currentTimeMillis()
-        val tracker = SessionTracker(startedWall, profileName)
+        val tracker = SessionTracker(startedWall, profileName, planned = plan != null)
         val tag = SessionRecord.tagOf(startedWall)
         val appCtx = PddApp.instance
         RunGuardian.arm(appCtx)
         DebugLog.purgeOld()
-        DebugLog.write("[RUN $tag] START profile=$profileName")
+        DebugLog.write("[RUN $tag] START profile=$profileName mode=${_runMode.value}")
         val seed = params.debugSeed
         val random = if (seed != null) RandomSource.withSeed(seed) else RandomSource.create()
         // 引擎自身（空转间隔、wait 动作）的随机流与上滑节奏分开：空转多少次都不影响固定种子下的上滑序列
@@ -276,7 +352,12 @@ object SchedulerController {
         )
         // 第 8 轮：所有点击（场景 tap、弹窗拦截）都经过同一个 Clicker → ClickSafety（禁点词/系统界面/频率）
         val clicker = Clicker(actuator, ClickSafety(clock), RunStateHub.state, RunStateHub::dispatch, log, onIssue = reportBlock)
-        val popupHandler = PopupHandler(rules.globalPopups, clicker, actuator, PopupSamples.sink(appCtx), RunStateHub.state, RunStateHub::dispatch, log)
+        // 第 11 轮：按 App/任务的统计 + 规则健康度
+        val health = com.pddhelper.autoswipe.data.CounterPrefs.health(appCtx)
+        val observer = com.pddhelper.autoswipe.automation.runner.RunObserver.of(tracker.apps, com.pddhelper.autoswipe.stats.HealthRecorder(health))
+        val baseSink = PopupSamples.sink(appCtx)
+        val sink = com.pddhelper.autoswipe.automation.popup.PopupSampleSink { s, r -> baseSink.save(s, r); observer.onUnknownPopup(r) }
+        val popupHandler = PopupHandler(rules.globalPopups, clicker, actuator, sink, RunStateHub.state, RunStateHub::dispatch, log)
         val stats = MutableStateFlow(SchedulerStats())
         val feed = SwipeFeed(params, random, actuator, RunStateHub.state, RunStateHub::dispatch, stats, log)
         // 规则里点名的方案（第 7 轮内置规则都用"当前方案"）：每个方案一个实例，停留历史跨轮保留
@@ -301,8 +382,11 @@ object SchedulerController {
         }
         val budget = RunBudget({ feed.params }, random, clock, RunStateHub.state, RunStateHub::dispatch, stats, log)
         val pddPreset = BuiltinPresets.pddVideo { guardConfig.pageRules.copy(learned = AppData.settings.value.learnedRule) }
-        val runner = AppRunner(
-            rules = rules,
+        val counters = com.pddhelper.autoswipe.data.CounterPrefs.counters(appCtx)
+        val executor = ActionExecutor(feeds, actuator, engineRandom, RunStateHub.state, RunStateHub::dispatch, log, clicker, dwellFeeds)
+        val sharedContext = MutableStateFlow(RunContext())
+        val makeRunner: (RuleSet, String?) -> AppRunner = { ruleSet, planLabel -> AppRunner(
+            rules = ruleSet,
             snapshots = SnapshotProvider {
                 SwipeAccessibilityService.instance?.let { AccessibilitySnapshotProvider(it).capture() } ?: ScreenSnapshot(foregroundPackage = null)
             },
@@ -314,13 +398,13 @@ object SchedulerController {
                     limits = rule.defaults.capture,
                 )
             },
-            executor = ActionExecutor(feeds, actuator, engineRandom, RunStateHub.state, RunStateHub::dispatch, log, clicker, dwellFeeds),
+            executor = executor,
             budget = budget,
             tickRandom = engineRandom,
             clock = clock,
             popups = popupHandler,
             log = log,
-            counters = com.pddhelper.autoswipe.data.CounterPrefs.counters(appCtx),
+            counters = counters,
             ruleEnabled = ::isRuleEnabled,
             state = RunStateHub.state,
             dispatch = RunStateHub::dispatch,
@@ -330,14 +414,51 @@ object SchedulerController {
                 _gestureIssue.value = "规则可能失效：${r.name} · ${t.name}（10 分钟内 3 次重启仍未恢复）"
                 DebugLog.write("[RUN $tag] rule stale: ${r.id} task=${t.id}")
             },
-        )
+            observer = observer,
+            _context = sharedContext,
+            planLabel = planLabel,
+        ) }
+        val planRunner = plan?.let { p ->
+            com.pddhelper.autoswipe.automation.plan.DayPlanRunner(
+                plan = p,
+                rules = rules,
+                ruleEnabled = ::isRuleEnabled,
+                healthy = { health(it).healthy },
+                runnerFor = { rule, label ->
+                    tracker.apps.cut()
+                    makeRunner(RuleSet(listOf(rule), globalPopups = rules.globalPopups), label)
+                },
+                device = object : com.pddhelper.autoswipe.automation.plan.PlanDevice {
+                    override suspend fun home() = actuator.home()
+                    override suspend fun launch(packages: List<String>) = actuator.launch(packages)
+                },
+                budget = budget,
+                progress = com.pddhelper.autoswipe.data.CounterPrefs.planProgress(appCtx),
+                counters = counters,
+                random = engineRandom,
+                log = log,
+                expectLeave = guard::expectLeave,
+                onIssue = { _gestureIssue.value = it; DebugLog.write("[RUN $tag] plan issue") },
+                onItem = { r ->
+                    tracker.apps.cut()
+                    tracker.apps.setResult(r.item.ruleId, r.ruleName ?: r.item.ruleId, r.item.taskId, r.taskName ?: r.item.taskId, r.status)
+                    _planReports.value = _planReports.value + r
+                    DebugLog.write("[RUN $tag] plan item ${r.item.id} ${r.item.ruleId}/${r.item.taskId} -> ${r.status.name}")
+                },
+                onPlanDone = { _stopCause.value = StopCause.PLAN_DONE },
+            )
+        }
+        val runner = makeRunner(rules, null)
+        // 版本变化提示（2.10）：只写日志，界面上由主界面显示并让用户确认
+        val versionRules = plan?.enabledItems?.mapNotNull { rules.byId(it.ruleId) } ?: rules.rules.filter { !it.isWildcard && isRuleEnabled(it) && it.canClick }
+        versionNotices(versionRules).forEach { (pkg, _) -> DebugLog.write("[RUN $tag] app version changed: $pkg") }
         DebugLog.write("[RUN $tag] engine rules=" + rules.rules.joinToString(",") { "${it.id}@${it.version}" })
         _stats.value = SchedulerStats()
         runStartedAtMs = clock.nowMs()
         job = scope.launch {
             val forward = launch { stats.collect { _stats.value = it } }
             val countdown = launch { budget.nextSwipeAtMs.collect { _nextSwipeAtMs.value = it } }
-            val context = launch { runner.context.collect { _runContext.value = it } }
+            val context = launch { sharedContext.collect { _runContext.value = it } }
             val guardJob = launch { guard.run() }
             val timer = launch { runStopTimer(stopSchedule) }
             // 统计：状态变化累计暂停次数/原因；每 30 秒落盘一次，进程被杀也留有记录（重启后记为"被系统终止"）
@@ -350,6 +471,8 @@ object SchedulerController {
                     }
                 }
                 while (true) {
+                    planRunner?.checkpoint()
+                    health.flush()
                     SessionRepository.upsert(tracker.snapshot(stats.value, System.currentTimeMillis(), EndCause.RUNNING))
                     delay(30_000)
                 }
@@ -367,8 +490,9 @@ object SchedulerController {
                     }
             }
             try {
-                runner.run()
+                if (planRunner != null) planRunner.run() else runner.run()
             } finally {
+                health.flush()
                 guardJob.cancel(); timer.cancel(); switcher.cancel(); countdown.cancel(); recorder.cancel(); context.cancel()
                 if (this@SchedulerController.guard === guard) this@SchedulerController.guard = null
                 forward.cancel()
@@ -378,7 +502,7 @@ object SchedulerController {
                 // 没有人标记原因而状态已是"已停止" = 调度器自己到了总运行上限
                 if (RunStateHub.state.value == RunState.Stopped && _stopCause.value == null) _stopCause.value = StopCause.LIMIT
                 // 任务全部完成：onTasksDone 先于状态变化写入了原因；停止事件被拒（如已暂停）时不算完成
-                if (RunStateHub.state.value != RunState.Stopped && _stopCause.value == StopCause.TASKS_DONE) _stopCause.value = null
+                if (RunStateHub.state.value != RunState.Stopped && (_stopCause.value == StopCause.TASKS_DONE || _stopCause.value == StopCause.PLAN_DONE)) _stopCause.value = null
                 finishRecord(tracker, tag, stats.value, appCtx)
             }
         }
@@ -393,6 +517,7 @@ object SchedulerController {
                 StopCause.TIMER -> EndCause.TIMER
                 StopCause.LIMIT -> EndCause.LIMIT
                 StopCause.TASKS_DONE -> EndCause.TASKS_DONE
+                StopCause.PLAN_DONE -> EndCause.PLAN_DONE
                 else -> EndCause.USER
             }
             st is RunState.Error -> EndCause.FAULT
@@ -405,6 +530,15 @@ object SchedulerController {
                 "shortSwipes=${rec.shortSwipes} autoPauses=${rec.autoPauses} manualPauses=${rec.manualPauses} " +
                 "gestureCancels=${rec.gestureCancels} rests=${rec.rests} durationMs=${rec.durationMs}",
         )
+        // 第 11 轮：按 App / 任务的明细（与统计页逐项对照；只有 id、计数、时长）
+        for (a in rec.apps) {
+            DebugLog.write(
+                "[RUN $tag] END app=${a.ruleId}/${a.taskId} runningMs=${a.runningMs} " +
+                    "counts=${a.counts.entries.joinToString(",") { "${it.key}:${it.value}" }} " +
+                    "recoveries=${a.recoveries.entries.joinToString(",") { "L${it.key}:${it.value}" }} " +
+                    "pauses=${a.pauses.values.sum()} result=${a.result?.name ?: "-"}",
+            )
+        }
         // 无障碍断开导致的中断：保持守护，进程被杀后闹钟仍会提醒；其他结束一律解除
         val keep = st is RunState.Error && st.reason == FaultReason.ACCESSIBILITY_DISCONNECTED
         if (!keep) RunGuardian.disarm(ctx)
