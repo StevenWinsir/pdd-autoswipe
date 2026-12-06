@@ -3,8 +3,9 @@
   "schema": 1,
   "id": "builtin.any_video",
   "name": "任意视频 App",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "packages": ["*"],
+  "defaults": { "globalPopups": false },
   "tasks": [
     { "id": "feed", "name": "刷视频", "scenes": ["video_feed"] }
   ],

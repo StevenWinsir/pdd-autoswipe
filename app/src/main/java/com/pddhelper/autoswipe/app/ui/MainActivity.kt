@@ -126,5 +126,6 @@ private fun MainRoute(viewModel: MainViewModel) {
         onShowDisclaimer = { showDisclaimer = true },
         versionName = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "" },
         onOpenGestureTest = { context.startActivity(android.content.Intent(context, GestureTestActivity::class.java)) },
+        onOpenClickTest = { context.startActivity(android.content.Intent(context, ClickTestActivity::class.java)) },
     )
 }

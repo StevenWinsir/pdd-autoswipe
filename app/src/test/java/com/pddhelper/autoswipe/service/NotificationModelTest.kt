@@ -15,6 +15,16 @@ class NotificationModelTest {
     private val stats = SchedulerStats(swipes = 42)
     private fun m(s: RunState, overlay: Boolean = true) = NotificationModel.from(s, stats, "佛系", overlay)
 
+    @Test fun `safety blocked and click rate pauses show the blocked text, other pauses do not`() {
+        val blocked = NotificationModel.from(RunState.AutoPaused(com.pddhelper.autoswipe.state.AutoPauseReason.SAFETY_BLOCKED), stats, "佛系", true, issue = "已拦截：立即支付")
+        assertEquals("自动暂停：安全闸门已拦截点击", blocked.title)
+        assertTrue(blocked.text, blocked.text.endsWith("原因：已拦截：立即支付"))
+        val rate = NotificationModel.from(RunState.AutoPaused(com.pddhelper.autoswipe.state.AutoPauseReason.CLICK_RATE), stats, "佛系", true, issue = "已拦截：10 秒内点击超过 8 次")
+        assertTrue(rate.text, "10 秒内点击超过 8 次" in rate.text)
+        val other = NotificationModel.from(RunState.AutoPaused(com.pddhelper.autoswipe.state.AutoPauseReason.LEFT_APP), stats, "佛系", true, issue = "已拦截：立即支付")
+        assertFalse(other.text, "已拦截" in other.text)
+    }
+
     @Test fun `running offers pause and stop`() {
         val n = m(RunState.Running)
         assertEquals("运行中", n.title)

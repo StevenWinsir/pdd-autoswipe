@@ -19,6 +19,13 @@ data class RuleIssue(val path: String, val message: String) {
     override fun toString(): String = if (path.isEmpty()) message else "$path：$message"
 }
 
+/** 全局弹窗库的解析结果：有错误时 [popups] 为空（不确定就不用）。 */
+data class GlobalPopupsResult(
+    val popups: List<PopupRule>,
+    val errors: List<RuleIssue> = emptyList(),
+    val warnings: List<RuleIssue> = emptyList(),
+)
+
 sealed interface RuleParseResult {
     val warnings: List<RuleIssue>
 
@@ -75,16 +82,52 @@ object RuleParser {
 
     private val ID_PATTERN = Regex("[A-Za-z0-9_.\\-]+")
 
+    /** 全局弹窗库的规则文件版本。 */
+    const val GLOBAL_POPUPS_SCHEMA = 1
+
+    /**
+     * 解析全局弹窗库（`assets/rules/_global_popups.json`，2.6 第 2 层）：
+     * `{ "schema": 1, "version": "…", "popups": [ { "id": "…", "tap": 选择器, "match"?: 条件 } ] }`。
+     * 条目只在"检测到弹窗形态"时生效，且只在弹窗范围内找按钮。
+     */
+    fun parseGlobalPopups(text: String, ctx: RuleContext = RuleContext()): GlobalPopupsResult {
+        val root = try {
+            Json.parseToJsonElement(text)
+        } catch (e: SerializationException) {
+            return GlobalPopupsResult(emptyList(), listOf(RuleIssue("", "不是合法的 JSON：${e.message?.lineSequence()?.firstOrNull()}")))
+        } catch (e: IllegalArgumentException) {
+            return GlobalPopupsResult(emptyList(), listOf(RuleIssue("", "不是合法的 JSON：${e.message?.lineSequence()?.firstOrNull()}")))
+        }
+        val r = Reader(ctx)
+        val popups = r.globalPopups(root)
+        return GlobalPopupsResult(if (r.errors.isEmpty()) popups else emptyList(), r.errors, r.warnings)
+    }
+
     /** 下一轮才实现的字段/动作 → 对应轮次（报错信息里告诉作者）。 */
     private val UNSUPPORTED_ACTIONS = mapOf(
-        "tap" to 8, "home" to 8, "launch" to 8,
         "swipe" to 9, "waitUntil" to 9, "waitCountdown" to 9, "count" to 9, "ifExists" to 9, "repeat" to 9, "finishTask" to 9,
     )
-    private val ACTION_MODIFIERS = mapOf("optional" to 8, "expect" to 9, "timeoutS" to 9, "onTimeout" to 9)
+    /** 动作修饰字段（与动作类型并列）。`optional` 第 8 轮起支持（只用于 tap），其余第 9 轮。 */
+    private val ACTION_MODIFIERS = mapOf("expect" to 9, "timeoutS" to 9, "onTimeout" to 9)
+    private const val OPTIONAL = "optional"
     private val UNSUPPORTED_CONDITIONS = mapOf("counter" to 9, "elapsedS" to 9)
-    private val UNSUPPORTED_SELECTOR = mapOf(
-        "region" to 8, "sizeMaxPct" to 8, "inside" to 8, "hasChild" to 8, "nearest" to 8, "index" to 8, "point" to 8,
+
+    private val SELECTOR_FIELDS = setOf(
+        "id", "text", "textAny", "textContains", "textRegex", "desc", "descRegex", "cls", "clickable", "editable", "scrollable",
+        "preset", "region", "sizeMaxPct", "inside", "hasChild", "nearest", "index", "point", "any",
     )
+
+    /** 选择器用在哪里：决定哪些字段可用。 */
+    private enum class SelUse {
+        /** `exists` 条件 / 弹窗 match。 */
+        MATCH,
+
+        /** `tap` 的目标（可用 point 兜底）。 */
+        TAP,
+
+        /** `inside` / `hasChild` / `nearest` 里的参照选择器。 */
+        REF,
+    }
 
     private class Reader(val ctx: RuleContext) {
         val errors = mutableListOf<RuleIssue>()
@@ -106,11 +149,10 @@ object RuleParser {
             val defaults = o["defaults"]?.let { defaults(it, "defaults") } ?: RuleDefaults()
             val recovery = o["recovery"]?.let { recovery(it, "recovery") } ?: RecoveryConfig()
 
-            o["popups"]?.let { p ->
-                val arr = p as? JsonArray
-                if (arr == null) err("popups", "应为数组")
-                else if (arr.isNotEmpty()) err("popups", "暂不支持（第 8 轮实现弹窗拦截）")
-            }
+            val popups = list(o, "popups", "popups", required = false)
+                ?.mapIndexedNotNull { i, p -> popup(p, "popups[$i]", global = false) }
+                .orEmpty()
+            duplicates(popups.map { it.id }).forEach { err("popups", "弹窗 id 重复：$it") }
 
             val scenes = list(o, "scenes", "scenes", required = true)?.mapIndexedNotNull { i, s -> scene(s, "scenes[$i]") }
             if (scenes != null && scenes.isEmpty() && o["scenes"] is JsonArray) err("scenes", "至少需要一个场景")
@@ -135,7 +177,43 @@ object RuleParser {
             if (errors.isNotEmpty() || schema == null || id == null || name == null || version == null ||
                 packages == null || scenes == null || tasks == null
             ) return null
-            return Rule(schema, id, name, version, packages, hint, defaults, tasks, scenes, recovery)
+            if (packages.contains(Rule.WILDCARD) && scenes.any { s -> s.actions.any { it.isClick() } }) {
+                err("packages", "通配规则（*）不允许 tap/launch：点击只能针对明确列出的 App")
+            }
+            if (packages.contains(Rule.WILDCARD) && popups.isNotEmpty()) err("popups", "通配规则（*）不允许弹窗点击")
+            if (errors.isNotEmpty()) return null
+            return Rule(schema, id, name, version, packages, hint, defaults, tasks, scenes, recovery, popups)
+        }
+
+        private fun RuleAction.isClick() = this is RuleAction.Tap || this == RuleAction.Launch
+
+        fun globalPopups(e: JsonElement): List<PopupRule> {
+            val o = obj(e, "") ?: return emptyList()
+            keys(o, "", setOf("schema", "version", "popups"))
+            val schema = int(o, "schema", "schema", required = true)
+            if (schema != null && schema != GLOBAL_POPUPS_SCHEMA) err("schema", "不支持的弹窗库版本 $schema（本版本只支持 $GLOBAL_POPUPS_SCHEMA）")
+            string(o, "version", "version", required = true)
+            val popups = list(o, "popups", "popups", required = true)?.mapIndexedNotNull { i, p -> popup(p, "popups[$i]", global = true) }.orEmpty()
+            duplicates(popups.map { it.id }).forEach { err("popups", "弹窗 id 重复：$it") }
+            return popups
+        }
+
+        /** 弹窗条目：App 专属的必须写 match；全局库的 match 可省略（= 检测到弹窗形态）。tap 与 back 二选一。 */
+        private fun popup(e: JsonElement, path: String, global: Boolean): PopupRule? {
+            val o = obj(e, path) ?: return null
+            keys(o, path, setOf("id", "match", "tap", "back"))
+            val id = idField(o, "id", "$path.id")
+            val match = o["match"]?.let { condition(it, "$path.match") }
+            if (!global && o["match"] == null) missing("$path.match")
+            val tap = o["tap"]?.let { selector(it, "$path.tap", SelUse.TAP) }
+            val back = o["back"]?.let {
+                val ok = (it as? JsonPrimitive)?.booleanOrNull == true || (it as? JsonObject)?.isEmpty() == true
+                if (!ok) err("$path.back", "应为 true 或 {}")
+                ok
+            } ?: false
+            if ((o["tap"] == null) == !back) err(path, "tap 与 back 必须二选一")
+            if (id == null || (o["match"] != null && match == null) || (o["tap"] != null && tap == null)) return null
+            return PopupRule(id, match, tap, back)
         }
 
         private fun packages(o: JsonObject): List<String>? {
@@ -157,12 +235,13 @@ object RuleParser {
 
         private fun defaults(e: JsonElement, path: String): RuleDefaults? {
             val o = obj(e, path) ?: return null
-            keys(o, path, setOf("tickMs", "allowLandscape", "capture"))
+            keys(o, path, setOf("tickMs", "allowLandscape", "capture", "globalPopups"))
             var d = RuleDefaults()
             o["tickMs"]?.let { t ->
                 range(t, "$path.tickMs", 100.0, 10_000.0)?.let { (a, b) -> d = d.copy(tickMs = a.toLong()..b.toLong()) }
             }
             bool(o, "allowLandscape", "$path.allowLandscape")?.let { d = d.copy(allowLandscape = it) }
+            bool(o, "globalPopups", "$path.globalPopups")?.let { d = d.copy(globalPopups = it) }
             o["capture"]?.let { c ->
                 val co = obj(c, "$path.capture") ?: return@let
                 keys(co, "$path.capture", setOf("maxDepth", "maxNodes"))
@@ -190,7 +269,7 @@ object RuleParser {
 
         private fun task(e: JsonElement, path: String): RuleTask? {
             val o = obj(e, path) ?: return null
-            keys(o, path, setOf("id", "name", "scenes"), unsupported = mapOf("entry" to 8, "budget" to 9))
+            keys(o, path, setOf("id", "name", "scenes"), unsupported = mapOf("entry" to 9, "budget" to 9))
             val id = idField(o, "id", "$path.id")
             val name = string(o, "name", "$path.name", required = false) ?: id
             val scenes = list(o, "scenes", "$path.scenes", required = true)?.mapIndexedNotNull { i, s ->
@@ -229,7 +308,7 @@ object RuleParser {
                     if (k == "all") Condition.All(items.filterNotNull()) else Condition.AnyOf(items.filterNotNull())
                 }
                 "not" -> condition(v, p)?.let { Condition.Not(it) }
-                "exists" -> selector(v, p)?.let { Condition.Exists(it) }
+                "exists" -> selector(v, p, SelUse.MATCH)?.let { Condition.Exists(it) }
                 "activity" -> {
                     val s = (v as? JsonPrimitive)?.takeIf { it.isString }?.content
                     if (s.isNullOrBlank()) { err(p, "应为非空的类名通配字符串"); null } else Condition.Activity(s)
@@ -247,21 +326,37 @@ object RuleParser {
             }
         }
 
-        private fun selector(e: JsonElement, path: String): Selector? {
+        private fun selector(e: JsonElement, path: String, use: SelUse): Selector? {
             val o = obj(e, path) ?: return null
-            keys(
-                o, path,
-                setOf("id", "text", "textAny", "textContains", "textRegex", "desc", "descRegex", "cls", "clickable", "editable", "scrollable", "preset", "any"),
-                unsupported = UNSUPPORTED_SELECTOR,
-            )
-            if (o.containsKey("any")) err("$path.any", "暂不支持（第 8 轮实现选择器组合）")
+            keys(o, path, SELECTOR_FIELDS)
             val before = errors.size
+            val given = o.keys.filter { !it.startsWith("_") && it in SELECTOR_FIELDS }
+
+            // any：依次尝试的备选，只能单独使用
+            if (o.containsKey("any")) {
+                if (given.size != 1) err("$path.any", "any 只能单独使用（把其他条件写进各个备选里）")
+                val arr = o["any"] as? JsonArray
+                if (arr == null || arr.isEmpty()) { err("$path.any", "应为非空的选择器数组"); return null }
+                val alts = arr.mapIndexed { i, a -> selector(a, "$path.any[$i]", use) }
+                if (errors.size > before || alts.any { it == null }) return null
+                return Selector(any = alts.filterNotNull())
+            }
+
             val textAny = o["textAny"]?.let { v ->
                 val arr = v as? JsonArray
                 val l = arr?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
                 if (arr == null || l == null || l.size != arr.size || l.isEmpty()) { err("$path.textAny", "应为非空的字符串数组"); null } else l
             }
             val preset = string(o, "preset", "$path.preset", required = false)
+            val region = o["region"]?.let { pctRect(it, "$path.region") }
+            val sizeMax = o["sizeMaxPct"]?.let { v ->
+                val d = (v as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
+                if (d == null || d <= 0.0 || d > 100.0) { err("$path.sizeMaxPct", "应为 0～100 之间的数（不含 0）"); null } else d
+            }
+            val index = int(o, "index", "$path.index", required = false)?.also {
+                if (it !in -50..50) err("$path.index", "需在 -50～50 之间")
+            }
+            val point = o["point"]?.let { pctPoint(it, "$path.point") }
             val s = Selector(
                 id = string(o, "id", "$path.id", required = false),
                 text = string(o, "text", "$path.text", required = false),
@@ -275,19 +370,59 @@ object RuleParser {
                 editable = bool(o, "editable", "$path.editable"),
                 scrollable = bool(o, "scrollable", "$path.scrollable"),
                 preset = preset,
+                region = region,
+                sizeMaxPct = sizeMax,
+                inside = o["inside"]?.let { selector(it, "$path.inside", SelUse.REF) },
+                hasChild = o["hasChild"]?.let { selector(it, "$path.hasChild", SelUse.REF) },
+                nearest = o["nearest"]?.let { selector(it, "$path.nearest", SelUse.REF) },
+                index = index,
+                point = point,
             )
             if (preset != null) {
                 when {
-                    preset == "closeIcon" -> err("$path.preset", "暂不支持（第 8 轮实现“×”启发式）")
+                    preset == Selector.PRESET_CLOSE_ICON -> if (use == SelUse.REF) err("$path.preset", "closeIcon 不能用作参照控件")
                     preset.startsWith("ocr:") -> err("$path.preset", "暂不支持（第 12 轮实现视觉兜底）")
-                    preset !in ctx.knownPresets -> err("$path.preset", "未知预设：$preset（可用：${ctx.knownPresets.joinToString()}）")
-                    preset.startsWith("learned:") && s.copy(preset = null) != Selector() ->
+                    preset !in ctx.knownPresets -> err("$path.preset", "未知预设：$preset（可用：${(ctx.knownPresets + Selector.PRESET_CLOSE_ICON).joinToString()}）")
+                    preset.startsWith("learned:") && s.copy(preset = null) != Selector.EMPTY ->
                         err("$path.preset", "learned: 是页面级判断，不能与其他选择器字段组合")
+                    preset.startsWith("learned:") && use != SelUse.MATCH ->
+                        err("$path.preset", "learned: 是页面级判断，只能用在 exists 条件里，不能用来定位要点击的控件")
+                }
+            }
+            if (point != null) {
+                when {
+                    use != SelUse.TAP -> err("$path.point", "point 只能用于 tap 的目标")
+                    given.size != 1 -> err("$path.point", "point 不能与其他字段组合（它不看控件，只是坐标兜底）")
+                    else -> warnings += RuleIssue("$path.point", "坐标兜底：App 改版或换机型后容易点错，尽量改用文字/id/结构定位")
                 }
             }
             if (errors.size > before) return null
-            if (s.isEmpty && o.keys.none { it in UNSUPPORTED_SELECTOR || it == "any" }) { err(path, "空选择器：至少需要一个条件字段"); return null }
-            return if (s.isEmpty) null else s
+            if (s.isEmpty) { err(path, "空选择器：至少需要一个条件字段"); return null }
+            if (use == SelUse.TAP && s.copy(index = null, nearest = null) == Selector.EMPTY) {
+                err(path, "空选择器：tap 的目标至少需要一个条件字段"); return null
+            }
+            return s
+        }
+
+        private fun pctRect(e: JsonElement, path: String): PctRect? {
+            val n = numbers(e)
+            if (n == null || n.size != 4) { err(path, "应为 [左, 上, 右, 下] 四个 0～100 的百分比"); return null }
+            if (n.any { it < 0.0 || it > 100.0 }) { err(path, "百分比需在 0～100 之间"); return null }
+            if (n[0] >= n[2] || n[1] >= n[3]) { err(path, "左需小于右、上需小于下"); return null }
+            return PctRect(n[0], n[1], n[2], n[3])
+        }
+
+        private fun pctPoint(e: JsonElement, path: String): PctPoint? {
+            val n = numbers(e)
+            if (n == null || n.size != 2) { err(path, "应为 [x, y] 两个 0～100 的百分比"); return null }
+            if (n.any { it < 0.0 || it > 100.0 }) { err(path, "百分比需在 0～100 之间"); return null }
+            return PctPoint(n[0], n[1])
+        }
+
+        private fun numbers(e: JsonElement): List<Double>? {
+            val arr = e as? JsonArray ?: return null
+            val l = arr.map { (it as? JsonPrimitive)?.takeIf { p -> !p.isString }?.doubleOrNull }
+            return if (l.any { it == null }) null else l.filterNotNull()
         }
 
         private fun action(e: JsonElement, path: String): RuleAction? {
@@ -296,7 +431,7 @@ object RuleParser {
                 if (k.startsWith("_")) continue
                 ACTION_MODIFIERS[k]?.let { err("$path.$k", "暂不支持（第 $it 轮实现）") }
             }
-            val names = o.keys.filter { !it.startsWith("_") && it !in ACTION_MODIFIERS }
+            val names = o.keys.filter { !it.startsWith("_") && it !in ACTION_MODIFIERS && it != OPTIONAL }
             if (names.size != 1) {
                 err(path, if (names.isEmpty()) "缺少动作类型" else "一个动作只能有一种类型，发现：${names.joinToString()}")
                 return null
@@ -304,6 +439,8 @@ object RuleParser {
             val k = names.single()
             val v = o.getValue(k)
             val p = "$path.$k"
+            val optional = bool(o, OPTIONAL, "$path.$OPTIONAL") ?: false
+            if (o.containsKey(OPTIONAL) && k != "tap") err("$path.$OPTIONAL", "只有 tap 动作可以是 optional")
             return when (k) {
                 "swipeFeed" -> {
                     val so = obj(v, p) ?: return null
@@ -318,13 +455,20 @@ object RuleParser {
                 "wait" -> range(v, p, 0.0, 3600.0)?.let { (a, b) ->
                     if (a <= 0.0) { err(p, "等待时长必须大于 0"); null } else RuleAction.Wait(a, b)
                 }
-                "back" -> {
-                    val ok = (v as? JsonPrimitive)?.booleanOrNull == true || (v as? JsonObject)?.isEmpty() == true
-                    if (!ok) { err(p, "应为 true 或 {}"); null } else RuleAction.Back
-                }
+                "back" -> if (!flag(v, p)) null else RuleAction.Back
+                "home" -> if (!flag(v, p)) null else RuleAction.Home
+                "launch" -> if (!flag(v, p)) null else RuleAction.Launch
+                "tap" -> selector(v, p, SelUse.TAP)?.let { RuleAction.Tap(it, optional) }
                 in UNSUPPORTED_ACTIONS -> { err(p, "暂不支持（第 ${UNSUPPORTED_ACTIONS[k]} 轮实现）"); null }
                 else -> { err(p, "未知动作：$k"); null }
             }
+        }
+
+        /** 无参数动作：`true` 或 `{}`。 */
+        private fun flag(v: JsonElement, p: String): Boolean {
+            val ok = (v as? JsonPrimitive)?.booleanOrNull == true || (v as? JsonObject)?.isEmpty() == true
+            if (!ok) err(p, "应为 true 或 {}")
+            return ok
         }
 
         // ---- 基础读取 ----

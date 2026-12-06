@@ -1,0 +1,147 @@
+{
+ "_expect": {
+  "form": "WINDOW",
+  "window": 2,
+  "path": "0/1"
+ },
+ "format": 1,
+ "foregroundPackage": "com.example.video.lite",
+ "screen": [
+  1080,
+  2400
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "type": 1,
+   "layer": 0,
+   "pkg": "com.example.video.lite",
+   "active": true,
+   "bounds": [
+    0,
+    0,
+    1080,
+    2400
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     0,
+     1080,
+     2400
+    ],
+    "children": [
+     {
+      "cls": "androidx.viewpager2.widget.ViewPager2",
+      "bounds": [
+       0,
+       0,
+       1080,
+       2400
+      ],
+      "flags": "S"
+     },
+     {
+      "cls": "android.widget.ImageView",
+      "bounds": [
+       980,
+       60,
+       1060,
+       140
+      ],
+      "flags": "C"
+     },
+     {
+      "cls": "android.widget.ImageView",
+      "bounds": [
+       960,
+       1000,
+       1060,
+       1100
+      ],
+      "flags": "C"
+     },
+     {
+      "cls": "android.widget.TextView",
+      "desc": "点赞",
+      "bounds": [
+       960,
+       1200,
+       1060,
+       1300
+      ],
+      "flags": "C"
+     },
+     {
+      "cls": "android.widget.TextView",
+      "desc": "评论",
+      "bounds": [
+       960,
+       1400,
+       1060,
+       1500
+      ],
+      "flags": "C"
+     }
+    ]
+   }
+  },
+  {
+   "id": 2,
+   "type": 1,
+   "layer": 2,
+   "pkg": "com.example.video.lite",
+   "active": true,
+   "bounds": [
+    120,
+    600,
+    960,
+    1500
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     120,
+     600,
+     960,
+     1500
+    ],
+    "flags": "C",
+    "children": [
+     {
+      "cls": "android.widget.ImageView",
+      "bounds": [
+       120,
+       600,
+       960,
+       1400
+      ]
+     },
+     {
+      "cls": "android.widget.FrameLayout",
+      "bounds": [
+       880,
+       610,
+       950,
+       680
+      ],
+      "flags": "C",
+      "children": [
+       {
+        "cls": "android.widget.TextView",
+        "text": "×",
+        "bounds": [
+         895,
+         620,
+         935,
+         670
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

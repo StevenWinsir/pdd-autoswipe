@@ -1,0 +1,143 @@
+{
+ "_expect": {
+  "form": "CLASS",
+  "window": 1,
+  "path": "0/1/2"
+ },
+ "format": 1,
+ "foregroundPackage": "com.example.video.lite",
+ "screen": [
+  1080,
+  2400
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "type": 1,
+   "layer": 0,
+   "pkg": "com.example.video.lite",
+   "active": true,
+   "bounds": [
+    0,
+    0,
+    1080,
+    2400
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     0,
+     1080,
+     2400
+    ],
+    "children": [
+     {
+      "cls": "android.widget.FrameLayout",
+      "bounds": [
+       0,
+       0,
+       1080,
+       2400
+      ],
+      "children": [
+       {
+        "cls": "androidx.viewpager2.widget.ViewPager2",
+        "bounds": [
+         0,
+         0,
+         1080,
+         2400
+        ],
+        "flags": "S"
+       },
+       {
+        "cls": "android.widget.ImageView",
+        "bounds": [
+         980,
+         60,
+         1060,
+         140
+        ],
+        "flags": "C"
+       },
+       {
+        "cls": "android.widget.ImageView",
+        "bounds": [
+         960,
+         1000,
+         1060,
+         1100
+        ],
+        "flags": "C"
+       },
+       {
+        "cls": "android.widget.TextView",
+        "desc": "点赞",
+        "bounds": [
+         960,
+         1200,
+         1060,
+         1300
+        ],
+        "flags": "C"
+       },
+       {
+        "cls": "android.widget.TextView",
+        "desc": "评论",
+        "bounds": [
+         960,
+         1400,
+         1060,
+         1500
+        ],
+        "flags": "C"
+       }
+      ]
+     },
+     {
+      "cls": "com.google.android.material.bottomsheet.BottomSheetDialogLayout",
+      "bounds": [
+       0,
+       1400,
+       1080,
+       2400
+      ],
+      "children": [
+       {
+        "cls": "android.widget.ImageView",
+        "bounds": [
+         20,
+         1420,
+         100,
+         1500
+        ],
+        "flags": "C"
+       },
+       {
+        "cls": "android.widget.TextView",
+        "text": "选择清晰度",
+        "bounds": [
+         200,
+         1430,
+         880,
+         1490
+        ]
+       },
+       {
+        "cls": "android.widget.ImageView",
+        "bounds": [
+         980,
+         1420,
+         1060,
+         1500
+        ],
+        "flags": "C"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

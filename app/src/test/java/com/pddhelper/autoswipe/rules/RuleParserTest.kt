@@ -134,18 +134,20 @@ class RuleParserTest {
 
     @Test
     fun `unsupported features in this round are rejected explicitly, not ignored`() {
+        // 第 8 轮起 tap/popups/region 已支持（见 RuleParserRound8Test）；仍未支持的第 9/12 轮功能必须明确报错
         val e = errors(
-            mutate("{ \"back\": true }", "{ \"tap\": { \"text\": \"关闭\" } }")
-                .replace("\"popups\": []", "\"popups\": [ { \"id\": \"upgrade\" } ]")
+            mutate("{ \"back\": true }", "{ \"tap\": { \"text\": \"关闭\" }, \"expect\": [\"video_feed\"] }")
+                .replace("{ \"wait\": [0.8, 2.0] }", "{ \"waitCountdown\": { \"maxS\": 90 } }")
                 .replace("{ \"activity\": \"*RewardVideoActivity\" }", "{ \"counter\": { \"name\": \"ad\", \"lt\": 3 } }")
-                .replace("\"cls\": \"TextView\"", "\"region\": [60, 0, 100, 30]")
-                .replace("\"name\": \"刷视频\",", "\"name\": \"刷视频\", \"budget\": { \"minutes\": 30 },"),
+                .replace("\"cls\": \"TextView\"", "\"preset\": \"ocr:领取\"")
+                .replace("\"name\": \"刷视频\",", "\"name\": \"刷视频\", \"budget\": { \"minutes\": 30 }, \"entry\": [ { \"launch\": true } ],"),
         )
-        e.assertHas("scenes[1].actions[1].tap", "第 8 轮")
-        e.assertHas("popups", "第 8 轮")
+        e.assertHas("scenes[1].actions[1].expect", "第 9 轮")
+        e.assertHas("scenes[1].actions[0].waitCountdown", "第 9 轮")
         e.assertHas("scenes[1].match.any[0].counter", "第 9 轮")
-        e.assertHas("scenes[1].match.any[1].exists.region", "第 8 轮")
+        e.assertHas("scenes[1].match.any[1].exists.preset", "第 12 轮")
         e.assertHas("tasks[0].budget", "第 9 轮")
+        e.assertHas("tasks[0].entry", "第 9 轮")
     }
 
     @Test
@@ -169,8 +171,8 @@ class RuleParserTest {
             .assertHas("scenes[0].match.all[1].not.exists.preset", "未知预设")
         errors(mutate("{ \"exists\": { \"editable\": true } }", "{ \"exists\": { \"preset\": \"learned:pdd_video\", \"text\": \"x\" } }"))
             .assertHas("scenes[0].match.all[1].not.exists.preset", "不能与其他选择器字段组合")
-        errors(mutate("{ \"exists\": { \"editable\": true } }", "{ \"exists\": { \"preset\": \"closeIcon\" } }"))
-            .assertHas("scenes[0].match.all[1].not.exists.preset", "第 8 轮")
+        errors(mutate("{ \"exists\": { \"editable\": true } }", "{ \"exists\": { \"preset\": \"ocr:领取\" } }"))
+            .assertHas("scenes[0].match.all[1].not.exists.preset", "第 12 轮")
     }
 
     @Test
@@ -191,7 +193,7 @@ class RuleParserTest {
     fun `actions must have exactly one known type`() {
         errors(mutate("{ \"back\": true }", "{ \"back\": true, \"wait\": 1 }")).assertHas("scenes[1].actions[1]", "只能有一种类型")
         errors(mutate("{ \"back\": true }", "{ \"jump\": true }")).assertHas("scenes[1].actions[1].jump", "未知动作")
-        errors(mutate("{ \"back\": true }", "{ \"back\": true, \"optional\": true }")).assertHas("scenes[1].actions[1].optional", "第 8 轮")
+        errors(mutate("{ \"back\": true }", "{ \"back\": true, \"optional\": true }")).assertHas("scenes[1].actions[1].optional", "只有 tap")
     }
 
     @Test

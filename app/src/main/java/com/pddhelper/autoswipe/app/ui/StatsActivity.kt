@@ -72,7 +72,7 @@ private fun StatsScreen(onBack: () -> Unit) {
                     Text("  记录调试日志（每次滑动的起终点、时长、停留）", style = MaterialTheme.typography.bodyMedium)
                 }
                 Text(
-                    "日志只在本机，只保留最近 7 天，不含页面文字。每次运行以 [RUN 开始时间] 标记，可与下方记录对照。",
+                    "日志只在本机，只保留最近 7 天，不含页面文字（点击只记控件 id/类名与节点路径，被拦截的点击只记禁点词）。每次运行以 [RUN 开始时间] 标记，可与下方记录对照。",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -86,6 +86,31 @@ private fun StatsScreen(onBack: () -> Unit) {
                         DebugLog.clear()
                         Toast.makeText(context, "已清除日志", Toast.LENGTH_SHORT).show()
                     }) { Text("清除日志") }
+                }
+            }
+        }
+
+        Card {
+            var samples by remember { mutableStateOf(com.pddhelper.autoswipe.data.PopupSamples.count(context)) }
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("未知弹窗采样（$samples）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "引擎遇到认不出的弹窗时会自动保存当时的页面结构与文字（只在本机私有目录，最多 ${com.pddhelper.autoswipe.data.PopupSamples.MAX_FILES} 份），" +
+                        "用来补充弹窗规则。导出的文件含页面文字，注意不要外传。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = samples > 0, onClick = {
+                        scope.launch {
+                            val r = withContext(Dispatchers.IO) { com.pddhelper.autoswipe.data.PopupSamples.exportAll(context.applicationContext) }
+                            Toast.makeText(context, r.message, Toast.LENGTH_LONG).show()
+                        }
+                    }) { Text("导出到下载目录") }
+                    OutlinedButton(enabled = samples > 0, onClick = {
+                        com.pddhelper.autoswipe.data.PopupSamples.clear(context)
+                        samples = 0
+                        Toast.makeText(context, "已清除采样", Toast.LENGTH_SHORT).show()
+                    }) { Text("清除采样") }
                 }
             }
         }

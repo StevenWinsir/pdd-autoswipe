@@ -1,0 +1,164 @@
+{
+ "_expect": {
+  "form": "CARD",
+  "window": 1,
+  "path": "0/1/1"
+ },
+ "format": 1,
+ "foregroundPackage": "com.example.video.lite",
+ "screen": [
+  1080,
+  2400
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "type": 1,
+   "layer": 0,
+   "pkg": "com.example.video.lite",
+   "active": true,
+   "bounds": [
+    0,
+    0,
+    1080,
+    2400
+   ],
+   "root": {
+    "cls": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     0,
+     1080,
+     2400
+    ],
+    "children": [
+     {
+      "cls": "android.widget.FrameLayout",
+      "bounds": [
+       0,
+       0,
+       1080,
+       2400
+      ],
+      "children": [
+       {
+        "cls": "androidx.viewpager2.widget.ViewPager2",
+        "bounds": [
+         0,
+         0,
+         1080,
+         2400
+        ],
+        "flags": "S"
+       },
+       {
+        "cls": "android.widget.ImageView",
+        "bounds": [
+         980,
+         60,
+         1060,
+         140
+        ],
+        "flags": "C"
+       },
+       {
+        "cls": "android.widget.ImageView",
+        "bounds": [
+         960,
+         1000,
+         1060,
+         1100
+        ],
+        "flags": "C"
+       },
+       {
+        "cls": "android.widget.TextView",
+        "desc": "点赞",
+        "bounds": [
+         960,
+         1200,
+         1060,
+         1300
+        ],
+        "flags": "C"
+       },
+       {
+        "cls": "android.widget.TextView",
+        "desc": "评论",
+        "bounds": [
+         960,
+         1400,
+         1060,
+         1500
+        ],
+        "flags": "C"
+       }
+      ]
+     },
+     {
+      "cls": "android.widget.FrameLayout",
+      "bounds": [
+       0,
+       0,
+       1080,
+       2400
+      ],
+      "children": [
+       {
+        "cls": "android.widget.LinearLayout",
+        "bounds": [
+         140,
+         800,
+         940,
+         1700
+        ],
+        "children": [
+         {
+          "cls": "android.widget.ImageView",
+          "bounds": [
+           140,
+           800,
+           940,
+           1400
+          ]
+         },
+         {
+          "cls": "android.widget.TextView",
+          "text": "限时福利 今日可领",
+          "bounds": [
+           190,
+           1420,
+           890,
+           1500
+          ]
+         },
+         {
+          "cls": "android.widget.Button",
+          "text": "去看看",
+          "bounds": [
+           240,
+           1560,
+           840,
+           1660
+          ],
+          "flags": "C"
+         }
+        ]
+       },
+       {
+        "cls": "android.widget.ImageView",
+        "bounds": [
+         500,
+         1760,
+         580,
+         1840
+        ],
+        "flags": "C"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

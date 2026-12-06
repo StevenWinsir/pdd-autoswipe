@@ -77,6 +77,7 @@ fun MainScreen(
     onOpenBattery: () -> Unit,
     onOpenAppDetails: () -> Unit,
     onOpenGestureTest: () -> Unit,
+    onOpenClickTest: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenKeepAlive: () -> Unit,
     onOpenCalibration: () -> Unit,
@@ -137,6 +138,7 @@ fun MainScreen(
         OutlinedButton(onClick = onOpenStats, modifier = Modifier.fillMaxWidth()) { Text("运行统计与调试日志") }
         OutlinedButton(onClick = onShowDisclaimer, modifier = Modifier.fillMaxWidth()) { Text("使用说明与风险提示") }
         OutlinedButton(onClick = onOpenGestureTest, modifier = Modifier.fillMaxWidth()) { Text("手势测试页") }
+        OutlinedButton(onClick = onOpenClickTest, modifier = Modifier.fillMaxWidth()) { Text("点击测试页（安全闸门 / 弹窗拦截）") }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             RestrictedSettingsGuide(onOpenAppDetails)
@@ -214,6 +216,10 @@ private fun StatusCard(runState: RunState, permissions: PermissionSnapshot, gest
                 }
                 if (runState is RunState.AutoPaused && runState.reason == com.pddhelper.autoswipe.state.AutoPauseReason.GESTURE_UNAVAILABLE) {
                     Text("原因：${gestureIssue ?: "未记录（请再试一次）"}", style = MaterialTheme.typography.bodySmall)
+                }
+                if (runState is RunState.AutoPaused && runState.reason != com.pddhelper.autoswipe.state.AutoPauseReason.GESTURE_UNAVAILABLE && runState.reason.showsDetail) {
+                    Text(gestureIssue ?: "已拦截一次点击", style = MaterialTheme.typography.bodySmall)
+                    Text("出于安全考虑，这类暂停不会自动继续：确认无误后点“暂停”再“继续”，或停止运行检查规则。", style = MaterialTheme.typography.bodySmall)
                 }
                 if (runState is RunState.AutoPaused && runState.reason in PAGE_REASONS) {
                     Text("这是页面类型判断引起的暂停。想不管什么页面都继续上滑，可开启“忽略页面类型”；或停止运行后做“页面校准”。", style = MaterialTheme.typography.bodySmall)

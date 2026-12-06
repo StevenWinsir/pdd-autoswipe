@@ -4,6 +4,11 @@ import android.os.SystemClock
 import android.util.Log
 import com.pddhelper.autoswipe.PddApp
 import com.pddhelper.autoswipe.automation.action.ActionExecutor
+import com.pddhelper.autoswipe.automation.action.Clicker
+import com.pddhelper.autoswipe.automation.popup.PopupHandler
+import com.pddhelper.autoswipe.automation.safety.ClickSafety
+import com.pddhelper.autoswipe.data.PopupSamples
+import com.pddhelper.autoswipe.engine.gesture.TapPlanner
 import com.pddhelper.autoswipe.automation.action.SwipeFeed
 import com.pddhelper.autoswipe.automation.perception.ScreenSnapshot
 import com.pddhelper.autoswipe.automation.perception.SnapshotProvider
@@ -132,6 +137,7 @@ object SchedulerController {
             val (file, errs) = set.failures.entries.first()
             return null to "内置规则 $file 校验失败：${errs.first()}"
         }
+        if (set.globalPopupIssues.isNotEmpty()) return null to "全局弹窗库 ${RuleRepository.GLOBAL_POPUPS_FILE} 校验失败：${set.globalPopupIssues.first()}"
         if (set.byId(RuleRepository.ANY_VIDEO) == null) return null to "缺少内置规则 ${RuleRepository.ANY_VIDEO}"
         builtinRules = set
         return set to null
@@ -216,16 +222,22 @@ object SchedulerController {
             Log.d(TAG, "[${name()}] $it")
             DebugLog.write("[RUN $tag][${name()}] $it")
         }
+        val reportIssue: (String) -> Unit = {
+            _gestureIssue.value = it
+            Log.w(TAG, "gesture issue: $it")
+            DebugLog.write("[RUN $tag] gesture issue: $it")
+        }
+        // 安全闸门拦截的说明含被拦截控件的文字：只显示给用户，不写调试日志（日志里只有被拒词与节点路径，见 Clicker）
+        val reportBlock: (String) -> Unit = { _gestureIssue.value = it }
         val actuator = AccessibilityActuator(
-            planner, gate = guard::preSwipeCheck,
+            planner, TapPlanner(engineRandom), gate = guard::preSwipeCheck,
             planLog = { DebugLog.write("[RUN $tag] $it") },
-            onIssue = {
-                _gestureIssue.value = it
-                Log.w(TAG, "gesture issue: $it")
-                DebugLog.write("[RUN $tag] gesture issue: $it")
-            },
+            onIssue = reportIssue,
             onOk = { if (_gestureIssue.value != null) _gestureIssue.value = null },
         )
+        // 第 8 轮：所有点击（场景 tap、弹窗拦截）都经过同一个 Clicker → ClickSafety（禁点词/系统界面/频率）
+        val clicker = Clicker(actuator, ClickSafety(clock), RunStateHub.state, RunStateHub::dispatch, log, onIssue = reportBlock)
+        val popupHandler = PopupHandler(rules.globalPopups, clicker, actuator, PopupSamples.sink(appCtx), RunStateHub.state, RunStateHub::dispatch, log)
         val stats = MutableStateFlow(SchedulerStats())
         val feed = SwipeFeed(params, random, actuator, RunStateHub.state, RunStateHub::dispatch, stats, log)
         // 规则里点名的方案（第 7 轮内置规则都用"当前方案"）：每个方案一个实例，停留历史跨轮保留
@@ -252,10 +264,11 @@ object SchedulerController {
                     limits = rule.defaults.capture,
                 )
             },
-            executor = ActionExecutor(feeds, actuator, engineRandom, RunStateHub.state, RunStateHub::dispatch, log),
+            executor = ActionExecutor(feeds, actuator, engineRandom, RunStateHub.state, RunStateHub::dispatch, log, clicker),
             budget = budget,
             tickRandom = engineRandom,
             clock = clock,
+            popups = popupHandler,
             log = log,
         )
         DebugLog.write("[RUN $tag] engine rules=" + rules.rules.joinToString(",") { "${it.id}@${it.version}" })

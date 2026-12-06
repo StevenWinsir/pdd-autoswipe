@@ -21,6 +21,19 @@ enum class AutoPauseReason(val label: String) {
     LANDSCAPE("横屏"),
     /** 调度器无法执行手势（无服务实例/取不到可用区域/生成失败/系统拒绝）：不确定就暂停。 */
     GESTURE_UNAVAILABLE("无法执行手势"),
+
+    /** 第 8 轮：安全闸门拦截了一次点击（禁点词/系统界面/非目标 App）。不自动恢复，交给用户判断。 */
+    SAFETY_BLOCKED("安全闸门已拦截点击"),
+
+    /** 第 8 轮：10 秒内点击超过 8 次（规则可能写错导致连点）。不自动恢复。 */
+    CLICK_RATE("点击过于频繁"),
+    ;
+
+    /** 只能由用户处理的暂停：守卫不会自动恢复，也不会用别的原因覆盖它。 */
+    val sticky: Boolean get() = this == GESTURE_UNAVAILABLE || this == SAFETY_BLOCKED || this == CLICK_RATE
+
+    /** 暂停时要把具体原因（失败原因/被拦截的文字）一起显示给用户。 */
+    val showsDetail: Boolean get() = sticky
 }
 
 /**
